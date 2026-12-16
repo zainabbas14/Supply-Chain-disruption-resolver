@@ -1,0 +1,93 @@
+# Local stand-in for the Azure stack. Default services are light; heavier ones sit behind profiles.
+#   docker compose up -d                      -> azurite + api
+#   docker compose --profile mlops up -d      -> + MLflow UI over ./mlflow.db
+#   docker compose --profile bus up -d        -> + Service Bus emulator (+ its SQL dependency) + worker
+#   docker compose --profile slm up -d        -> + llama.cpp server for the fine-tuned extractor GGUF
+#
+# Azure mapping (M4): azurite -> Storage Account (private endpoint), servicebus -> Service Bus,
+# api/worker -> Container Apps, llama -> Container App running the same llama.cpp image.
+name: disruption-resolver
+
+x-app-env: &app-env
+  RESOLVER_BLOB_BACKEND: azure
+  # Azurite's public, documented dev key - not a secret.
+  RESOLVER_BLOB_CONNECTION_STRING: "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;"
+  RESOLVER_BLOB_CONTAINER: resolver
+  RESOLVER_BREACH_MODEL_URI: /app/artifacts/breach_model/bundle.joblib
+  RESOLVER_EXTRACTOR_BACKEND: ${RESOLVER_EXTRACTOR_BACKEND:-rules}
+  RESOLVER_LLM_BASE_URL: http://llama:8080/v1
+
+services:
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite:latest
+    command: azurite-blob --blobHost 0.0.0.0 --blobPort 10000 --location /data --skipApiVersionCheck --loose
+    ports: ["10000:10000"]
+    volumes: [azurite-data:/data]
+
+  api:
+    build: .
+    environment:
+      <<: *app-env
+      RESOLVER_QUEUE_BACKEND: memory
+    ports: ["8000:8000"]
+    volumes: ["./artifacts:/app/artifacts:ro"]
+    depends_on: [azurite]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      retries: 5
+
+  mlflow:
+    profiles: [mlops]
+    image: python:3.12-slim
+    working_dir: /work
+    volumes: ["./:/work"]
+    command: >
+      sh -c "pip install -q 'mlflow>=3,<4' &&
+             mlflow ui --backend-store-uri sqlite:///mlflow.db --host 0.0.0.0 --port 5000"
+    ports: ["5000:5000"]
+
+  # --- Service Bus emulator: mirrors Microsoft's official compose template
+  # (github.com/Azure/azure-service-bus-emulator-installer, Docker-Compose-Template). ---
+  sqledge:
+    profiles: [bus]
+    image: mcr.microsoft.com/azure-sql-edge:latest
+    environment:
+      ACCEPT_EULA: ${ACCEPT_EULA:-N}
+      MSSQL_SA_PASSWORD: ${SQL_PASSWORD:-}
+
+  servicebus:
+    profiles: [bus]
+    image: mcr.microsoft.com/azure-messaging/servicebus-emulator:latest
+    volumes: ["./infra/emulators/servicebus-config.json:/ServiceBus_Emulator/ConfigFiles/Config.json:ro"]
+    ports: ["5672:5672", "5300:5300"]
+    environment:
+      SQL_SERVER: sqledge
+      MSSQL_SA_PASSWORD: ${SQL_PASSWORD:-}
+      ACCEPT_EULA: ${ACCEPT_EULA:-N}
+      SQL_WAIT_INTERVAL: 15
+    depends_on: [sqledge]
+
+  worker:
+    profiles: [bus]
+    build: .
+    command: ["python", "-m", "resolver.serving.worker"]
+    environment:
+      <<: *app-env
+      RESOLVER_QUEUE_BACKEND: servicebus
+      RESOLVER_SERVICEBUS_CONNECTION_STRING: "Endpoint=sb://servicebus;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true;"
+    volumes: ["./artifacts:/app/artifacts:ro"]
+    depends_on: [servicebus, azurite]
+    restart: on-failure
+
+  # --- fine-tuned extractor served as GGUF on CPU (download from HF Hub into ./models) ---
+  llama:
+    profiles: [slm]
+    image: ghcr.io/ggml-org/llama.cpp:server
+    command: ["-m", "/models/extractor.gguf", "--host", "0.0.0.0", "--port", "8080",
+              "-c", "2048", "--alias", "extractor", "-t", "4"]
+    volumes: ["./models:/models:ro"]
+    ports: ["8081:8080"]
+
+volumes:
+  azurite-data:

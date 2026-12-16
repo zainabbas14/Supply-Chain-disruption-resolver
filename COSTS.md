@@ -1,0 +1,37 @@
+# Cost control
+
+**Target: $0 out of pocket.** Funding: Azure free account, USD 200 credit, valid until **~15 Jan
+2027** (check Portal → Subscriptions). Local dev, CI (GitHub Actions on a public repo), Colab
+training and Hugging Face hosting are free.
+
+## Guardrails (non-negotiable)
+1. Never click **Upgrade / Move to pay-as-you-go**. That one click is the only way the card is
+   charged; without it the subscription is disabled when credit runs out.
+2. Budget `rg-budget-200` with email alerts at 25 / 50 / 75%.
+3. One resource group per session, tagged `project=disruption-resolver`, `session=<date>`.
+4. Every session ends with `terraform destroy` **and** a check that the RG is gone. Nothing
+   runs overnight.
+5. Banned SKUs: any GPU VM, Azure Firewall, NAT Gateway, Application Gateway, APIM Premium /
+   Standard v2, AI Search above Basic, reservations or savings plans.
+6. APIM (Developer tier) is provisioned only in Window 2. It bills hourly and is slow to create.
+7. Container Apps on the Consumption plan with `minReplicas=0` and KEDA queue scaling.
+
+## Estimates (fill from the Azure pricing calculator before Window 1, region-specific)
+| Resource | SKU | Billing unit | Est. per 4h session | Window |
+|---|---|---|---|---|
+| Container Apps env + apps | Consumption | vCPU-s / GiB-s | TBD | 1, 2 |
+| Storage account | Standard LRS | GB + ops | TBD | 1, 2 |
+| Private endpoints (×n) | – | per hour + GB | TBD | 1, 2 |
+| Private DNS zones | – | per zone/month (prorated) | TBD | 1, 2 |
+| Key Vault | Standard | per 10k ops | TBD | 1, 2 |
+| Container Registry | Basic | per day | TBD | 1, 2 |
+| Service Bus | Standard | base + ops | TBD | 2 |
+| AML workspace | – | free; pays for its storage/KV/ACR/compute | TBD | 1, 2 |
+| AML compute cluster | CPU, min nodes 0 | per node-hour | TBD | 2 |
+| AI Search | Free (no private endpoint) or Basic | per hour | TBD | 2 |
+| APIM | Developer | per hour | TBD | 2 |
+
+## Actual spend log
+| Date | Session | Resources | Duration | Cost (Cost Mgmt) | Credit left | Destroyed? |
+|---|---|---|---|---|---|---|
+| 2026-12-16 | account created | – | – | $0 | $200 | n/a |

@@ -1,0 +1,26 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+
+# generated data, models, tracking
+data/*
+!data/.gitkeep
+artifacts/*
+!artifacts/.gitkeep
+/models/
+/mlruns/
+mlflow.db
+*.gguf
+.local/
+
+# terraform (M4)
+infra/terraform/**/.terraform/
+infra/terraform/**/*.tfstate*
+infra/terraform/**/*.tfvars
+!infra/terraform/**/example.tfvars
