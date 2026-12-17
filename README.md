@@ -77,6 +77,7 @@ whole-sequence confidence barely moves (1.00 → 0.99). The planned label-free d
 | Label-free signal | baseline | terse codes | CH7 | strike |
 |---|---|---|---|---|
 | SLM vs shadow-rules disagreement | **9%** | **100%** | **68%** | **100%** |
+| Reason-token confidence (mean) | **1.000** | **0.935** | – | **0.654** |
 
 So the rule extractor now runs in shadow next to the SLM and every decision logs
 `shadow_disagrees`; confidence was changed to score only the `reason_code` tokens. Both feed M6.
