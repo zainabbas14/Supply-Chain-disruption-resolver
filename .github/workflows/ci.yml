@@ -20,8 +20,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -36,8 +36,8 @@ jobs:
     env:
       MLFLOW_TRACKING_URI: sqlite:///mlflow.db
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -63,18 +63,70 @@ jobs:
           resolver-sim replay --data data/raw/drift --limit 100 | tee replay.txt
           grep -q "failed=0" replay.txt
           test -n "$(ls .local/blob/inference/*/*.jsonl)"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: smoke-report
           path: |
             train.json
             artifacts/breach_model/metadata.json
 
+  terraform:
+    # Static checks only: no Azure credentials, no state, $0. `plan`/`apply` run from the laptop in
+    # Azure windows (ADR-001).
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra/terraform
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
+      - run: terraform fmt -check -recursive -diff
+      - run: terraform init -backend=false -input=false
+      - run: terraform validate
+      - uses: terraform-linters/setup-tflint@v6
+      - run: tflint --init && tflint --format compact
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: checkov
+        run: |
+          pip install -q checkov
+          checkov -d . --framework terraform --quiet --compact --skip-download
+
   docker-build:
     needs: test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: docker build -t disruption-resolver:ci .
       - name: compose config is valid
-        run: SQL_PASSWORD=ci-only-Pa55 docker compose --profile bus --profile slm --profile mlops config -q
+        run: docker compose --profile bus --profile slm --profile mlops config -q
+
+  publish-image:
+    # Public GHCR image = free registry for the Container App (no ACR to pay for). main only.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, pipeline-smoke, docker-build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=raw,value=main
+            type=sha,format=short
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}

@@ -71,3 +71,20 @@ def test_mlflow_register_and_load(bundle, tmp_path, monkeypatch):
     assert res["alias"] == "champion"
     loaded = load_breach_model(f"models:/{BREACH_MODEL_NAME}@champion")
     assert loaded.version == bundle.version
+
+
+def test_load_model_from_blob_uri(bundle, tmp_path):
+    """blob://<container>/<path> - the URI the Container App uses in Azure (M4)."""
+    import pytest
+
+    from resolver.adapters.blob import LocalBlobStore
+    from resolver.config import Settings
+    from resolver.serving.factory import load_breach_model
+
+    src = bundle.save(tmp_path / "out")
+    LocalBlobStore(tmp_path / "blob").put("models/breach_model/bundle.joblib", src.read_bytes())
+    s = Settings(blob_backend="local", blob_local_root=str(tmp_path / "blob"))
+    loaded = load_breach_model("blob://models/breach_model/bundle.joblib", s)
+    assert loaded.version == bundle.version
+    with pytest.raises(ValueError):
+        load_breach_model("blob://models", s)

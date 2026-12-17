@@ -23,4 +23,5 @@ mlflow.db
 infra/terraform/**/.terraform/
 infra/terraform/**/*.tfstate*
 infra/terraform/**/*.tfvars
+infra/terraform/tfplan
 !infra/terraform/**/example.tfvars

@@ -5,7 +5,8 @@ export MLFLOW_DISABLE_TELEMETRY := true
 export DO_NOT_TRACK := true
 DRIFT := port_strike:NLRTM,new_customs_code,carrier_format_change
 
-.PHONY: help install lint test data sft train eval-extractor serve up up-bus up-slm down smoke clean
+.PHONY: help install lint test data sft train eval-extractor serve up up-bus up-slm down smoke clean \
+	tf-init tf-check tf-plan tf-apply tf-destroy tf-verify upload-model
 
 help:  ## list targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -57,3 +58,37 @@ smoke:  ## end-to-end: data -> train -> replay 200 drift notices through the API
 
 clean:  ## remove generated data/artifacts/tracking
 	rm -rf data/raw data/sft artifacts/breach_model mlflow.db mlruns .local
+
+# ---- Azure (M4). Every session: tf-plan -> tf-apply -> upload-model -> tf-verify -> tf-destroy ----
+TF := terraform -chdir=infra/terraform
+
+tf-init:  ## terraform init (local state, gitignored)
+	$(TF) init -input=false
+
+tf-check:  ## fmt + validate + checkov, no Azure calls
+	$(TF) fmt -recursive
+	$(TF) init -backend=false -input=false >/dev/null
+	$(TF) validate
+	checkov -d infra/terraform --framework terraform --quiet --compact --skip-download
+
+tf-plan:  ## plan against terraform.tfvars
+	$(TF) plan -var-file=terraform.tfvars -out=tfplan
+
+tf-apply:  ## apply the saved plan
+	$(TF) apply tfplan
+
+upload-model:  ## push the trained breach model bundle into private blob storage (Entra auth)
+	az storage blob upload --auth-mode login --overwrite \
+		--account-name $$($(TF) output -raw storage_account) \
+		--container-name models --name breach_model/bundle.joblib \
+		--file artifacts/breach_model/bundle.joblib
+
+tf-verify:  ## restart the API revision and check it serves from Azure
+	@URL=$$($(TF) output -raw api_url); echo "API: $$URL"; \
+	for i in $$(seq 1 30); do curl -sf $$URL/health && break; sleep 5; done; echo; \
+	curl -sf $$URL/version; echo
+
+tf-destroy:  ## tear everything down (run at the end of EVERY session)
+	$(TF) destroy -var-file=terraform.tfvars -auto-approve
+	az group list --query "[?starts_with(name,'rg-dr-')].name" -o tsv | grep . && \
+		echo "!! resource groups still exist - check the portal" || echo "all rg-dr-* resource groups gone"

@@ -1,7 +1,9 @@
 # Cost control
 
 **Target: $0 out of pocket.** Funding: Azure free account, USD 200 credit, valid until **~15 Jan
-2027** (check Portal → Subscriptions). Local dev, CI (GitHub Actions on a public repo), Colab
+2027** (check Portal → Subscriptions). Verified 2026-12-17: `quotaId = FreeTrial_2014-09-01`,
+`spendingLimit = On` (resources stop instead of billing the card), region **Central India**,
+4 vCPUs / 3 low-priority vCPUs per region, no quota increases possible. Local dev, CI (GitHub Actions on a public repo), Colab
 training and Hugging Face hosting are free.
 
 ## Guardrails (non-negotiable)
@@ -15,6 +17,8 @@ training and Hugging Face hosting are free.
    Standard v2, AI Search above Basic, reservations or savings plans.
 6. APIM (Developer tier) is provisioned only in Window 2. It bills hourly and is slow to create.
 7. Container Apps on the Consumption plan with `minReplicas=0` and KEDA queue scaling.
+8. No ACR: images come from public GHCR (free). Log Analytics capped at 0.5 GB/day.
+9. AML compute cluster only when a job is about to run (`enable_aml_compute = true`), min 0 nodes.
 
 ## Estimates (fill from the Azure pricing calculator before Window 1, region-specific)
 | Resource | SKU | Billing unit | Est. per 4h session | Window |
@@ -24,7 +28,7 @@ training and Hugging Face hosting are free.
 | Private endpoints (×n) | – | per hour + GB | TBD | 1, 2 |
 | Private DNS zones | – | per zone/month (prorated) | TBD | 1, 2 |
 | Key Vault | Standard | per 10k ops | TBD | 1, 2 |
-| Container Registry | Basic | per day | TBD | 1, 2 |
+| Container Registry | none (public GHCR) | – | $0 | – |
 | Service Bus | Standard | base + ops | TBD | 2 |
 | AML workspace | – | free; pays for its storage/KV/ACR/compute | TBD | 1, 2 |
 | AML compute cluster | CPU, min nodes 0 | per node-hour | TBD | 2 |

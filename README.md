@@ -35,6 +35,7 @@ flowchart LR
 | Breach model trains on **extractor output**, not ground truth | No train/serve skew: it sees the same noisy fields it gets in production | – |
 | Labels **mature late** (arrival time) | Real logistics: you act days before you know. Drift checks must respect label latency | – |
 | Local-first, two short Azure windows | $0 budget on a 30-day free credit | [001](docs/adr/0001-local-first-two-azure-windows.md), [COSTS](COSTS.md) |
+| Private where it protects data, documented where it doesn't (yet) | Free trial can't afford Premium SKUs; gaps are listed, not hidden | [004](docs/adr/0004-network-isolation-on-a-free-trial.md) |
 
 ## Results so far (simulated data, reproducible with `make data train`)
 Breach model, temporal holdout (baseline period): **ROC-AUC 0.958, PR-AUC 0.874, ECE 0.016**.
@@ -126,7 +127,7 @@ infra/                emulator config; terraform (M4)
 - [x] **M1** logistics simulator with delayed labels and three drift scenarios
 - [x] **M2** calibrated breach model + MLflow registry; extractor eval harness; Colab QLoRA script
 - [x] **M3** API, worker, route optimizer, retrieval, explainer, inference logging
-- [ ] **M4** Terraform: VNet, internal ACA env, private endpoints, Key Vault, Managed Identity, ACR, AML, GitHub OIDC *(Azure window 1)*
+- [ ] **M4** Terraform written + statically checked (validate, tflint, Checkov 78/0): VNet, ACA env, private endpoints, Key Vault, managed identities, AML, GitHub OIDC; `apply` pending *(Azure window 1)* - [runbook](infra/terraform/README.md), [ADR-004](docs/adr/0004-network-isolation-on-a-free-trial.md)
 - [ ] **M5** APIM: rate limits, token quotas, shadow mirroring, per-team cost tracking
 - [x] **M2.1** SLM fine-tuned + evaluated through the serving path; shadow-rules disagreement signal
 - [ ] **M6** drift jobs: SLM/rules disagreement, reason-token confidence, embedding MMD, calibration on matured labels
