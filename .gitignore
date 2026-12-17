@@ -25,3 +25,4 @@ infra/terraform/**/*.tfstate*
 infra/terraform/**/*.tfvars
 infra/terraform/tfplan
 !infra/terraform/**/example.tfvars
+eval_*.json
