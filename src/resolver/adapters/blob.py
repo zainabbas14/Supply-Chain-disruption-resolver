@@ -71,6 +71,7 @@ class AzureBlobStore:
         self.container = svc.get_container_client(container)
         if not self.container.exists():
             self.container.create_container()
+        self._append_ready: set[str] = set()
 
     def put(self, key: str, data: bytes) -> None:
         self.container.upload_blob(key, data, overwrite=True)
@@ -79,11 +80,20 @@ class AzureBlobStore:
         return self.container.download_blob(key).readall()
 
     def append_line(self, key: str, line: str) -> None:
-        from azure.core.exceptions import ResourceExistsError
+        """Append one line to an append blob, creating it only if it doesn't exist.
+
+        Bug found in Azure window 1 (2026-12-17): plain `create_append_blob()` *replaces* an
+        existing blob, so every decision overwrote the last - 50 replayed requests left 1 line.
+        `MatchConditions.IfMissing` (If-None-Match: *) makes creation conditional instead.
+        """
+        from azure.core import MatchConditions
+        from azure.core.exceptions import ResourceExistsError, ResourceModifiedError
 
         blob = self.container.get_blob_client(key)
-        with contextlib.suppress(ResourceExistsError):
-            blob.create_append_blob()  # fails cheaply if it exists
+        if key not in self._append_ready:
+            with contextlib.suppress(ResourceExistsError, ResourceModifiedError):
+                blob.create_append_blob(match_condition=MatchConditions.IfMissing)
+            self._append_ready.add(key)
         blob.append_block((line.rstrip("\n") + "\n").encode())
 
     def list(self, prefix: str = "") -> list[str]:

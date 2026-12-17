@@ -39,8 +39,17 @@ make tf-apply            # ~10-15 min (the Container Apps environment is the slo
 make upload-model        # artifacts/breach_model/bundle.joblib -> private blob
 make tf-verify           # /health + /version from Azure
 ```
-If `/health` says `degraded` (the first replica started before the model was uploaded), roll a
-new revision: `az containerapp update -g rg-dr-w1 -n ca-dr-api-w1 --revision-suffix r$(date +%H%M)`.
+If `/health` says `degraded` with `BlobNotFound`, the first replica started before the model was
+uploaded (apply starts one). That error is itself proof the app reached private storage with its
+managed identity (a network/RBAC problem would be a 403). Roll a new revision, wait until it has
+100% traffic, then **deactivate the old one** - in Multiple-revision mode it keeps running (and
+billing) at 0% traffic:
+```bash
+az containerapp update -g rg-dr-w1 -n ca-dr-api-w1 --revision-suffix r$(date +%H%M) -o none
+az containerapp revision list -g rg-dr-w1 -n ca-dr-api-w1 \
+  --query "[].{name:name, traffic:properties.trafficWeight, health:properties.healthState}" -o table
+az containerapp revision deactivate -g rg-dr-w1 -n ca-dr-api-w1 --revision <old-revision> -o none
+```
 
 ### Evidence to capture (README / interviews)
 ```bash
@@ -58,6 +67,9 @@ az storage account show -n $SA --query "{keys:allowSharedKeyAccess, default:netw
 ```bash
 make tf-destroy          # destroys and confirms no rg-dr-* group is left
 ```
+Budget **~25-30 min**: deleting the Container Apps environment alone took 23.5 min in session 1.
+Don't interrupt it; if you do (or the Azure CLI token expires), `az account show || az login`
+and run it again - state is intact and destroy is idempotent.
 Then log the session in `COSTS.md` (Cost Management shows spend after ~8-24 h).
 
 ## Troubleshooting
@@ -67,4 +79,5 @@ Then log the session in `COSTS.md` (Cost Management shows spend after ~8-24 h).
 | Storage/KV `403` from your laptop | your IP changed: update `admin_ips`, plan, apply |
 | Container Apps environment fails with a capacity error | set `location = "uaenorth"` (quota verified there too) |
 | Destroy stuck on the ACA subnet | the environment releases the subnet slowly; re-run `make tf-destroy` |
+| `unable to build authorizer ... AzureCli` | CLI login expired: `az login --use-device-code`, re-run |
 | `SubscriptionNotRegistered` | `az provider register -n <namespace>` (all needed ones were registered 2026-12-17) |

@@ -7,8 +7,8 @@ so M6 can compute drift and M7 can join matured labels back to predictions.
 
 from __future__ import annotations
 
-import contextlib
 import json
+import logging
 import os
 import socket
 import time
@@ -28,6 +28,7 @@ from resolver.schemas import Feedback, TriageRequest, TriageResult
 from resolver.taxonomy import Reason
 
 _WORKER_ID = f"{socket.gethostname()}-{os.getpid()}"
+log = logging.getLogger("resolver.router")
 
 
 class TriageService:
@@ -126,6 +127,8 @@ class TriageService:
             else shadow_reason != res.extraction.extraction.reason_code.value,
             "latency_ms": round(latency_ms, 2),
         }
-        with contextlib.suppress(Exception):  # logging must never fail a triage
+        try:  # logging must never fail a triage - but it must not fail silently either
             self.blob.append_line(f"inference/dt={now:%Y-%m-%d}/{_WORKER_ID}.jsonl",
                                   json.dumps(record, default=str))
+        except Exception:  # noqa: BLE001
+            log.warning("inference log write failed for %s", res.request_id, exc_info=True)

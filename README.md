@@ -83,6 +83,23 @@ whole-sequence confidence barely moves (1.00 → 0.99). The planned label-free d
 So the rule extractor now runs in shadow next to the SLM and every decision logs
 `shadow_disagrees`; confidence was changed to score only the `reason_code` tokens. Both feed M6.
 
+### Azure window 1 (2026-12-17): deployed, verified, destroyed
+40 resources applied from Terraform in Central India on a free-trial subscription, verified, and
+torn down the same day (`Destroy complete! Resources: 40 destroyed`). Evidence:
+
+| Check | Result |
+|---|---|
+| API on Container Apps loads the model from **private** blob via managed identity | `{"status":"ok"}`, `breach-20261216143538` |
+| Drift notices replayed against the Azure endpoint | `replayed ok=50 failed=0` |
+| Storage blob DNS **inside the VNet** | `10.40.2.4` (private endpoint) |
+| Key Vault secret reaches the container via managed identity (value never printed) | length `40` |
+| Storage account hardening | `allowSharedKeyAccess: false`, `defaultAction: Deny` |
+
+**Bug the cloud found that local tests didn't:** the Azure append-blob logger recreated the blob
+on every write - 50 decisions left 1 log line. `create_append_blob()` replaces existing blobs;
+the local filesystem store never could. Fixed with a conditional create (`If-None-Match: *`),
+a regression test, and logging failures now warn instead of being silently swallowed.
+
 ## Quickstart (WSL2 / Linux)
 ```bash
 python -m venv .venv && source .venv/bin/activate
@@ -127,7 +144,7 @@ infra/                emulator config; terraform (M4)
 - [x] **M1** logistics simulator with delayed labels and three drift scenarios
 - [x] **M2** calibrated breach model + MLflow registry; extractor eval harness; Colab QLoRA script
 - [x] **M3** API, worker, route optimizer, retrieval, explainer, inference logging
-- [ ] **M4** Terraform written + statically checked (validate, tflint, Checkov 78/0): VNet, ACA env, private endpoints, Key Vault, managed identities, AML, GitHub OIDC; `apply` pending *(Azure window 1)* - [runbook](infra/terraform/README.md), [ADR-004](docs/adr/0004-network-isolation-on-a-free-trial.md)
+- [x] **M4** Terraform (validate, tflint, Checkov 78/0) applied in Azure window 1: VNet, ACA env, private endpoints, Key Vault, managed identities, AML, GitHub OIDC - verified and destroyed - [runbook](infra/terraform/README.md), [ADR-004](docs/adr/0004-network-isolation-on-a-free-trial.md)
 - [ ] **M5** APIM: rate limits, token quotas, shadow mirroring, per-team cost tracking
 - [x] **M2.1** SLM fine-tuned + evaluated through the serving path; shadow-rules disagreement signal
 - [ ] **M6** drift jobs: SLM/rules disagreement, reason-token confidence, embedding MMD, calibration on matured labels
