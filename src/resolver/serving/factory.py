@@ -24,8 +24,15 @@ def load_breach_model(uri: str) -> BreachModelBundle:
 
 def build_service(settings: Settings | None = None) -> TriageService:
     s = settings or get_settings()
+    primary = get_extractor(s)
+    shadow = None
+    if primary.backend != "rules":
+        from resolver.extract.rules import RuleExtractor
+
+        shadow = RuleExtractor()
     return TriageService(
-        extractor=get_extractor(s),
+        extractor=primary,
+        shadow=shadow,
         breach=load_breach_model(s.breach_model_uri),
         optimizer=RouteOptimizer(),
         retriever=BM25Retriever(),

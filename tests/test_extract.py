@@ -1,4 +1,5 @@
 import json
+import math
 
 import httpx
 
@@ -72,3 +73,22 @@ def test_sft_examples_and_time_split(baseline_tables):
     json.loads(ex["messages"][-1]["content"])
     tr, va, te = split_by_time(n)
     assert tr.received_at.max() <= va.received_at.min() <= te.received_at.min()
+
+
+def _mock_llm_tokens(tokens: list[tuple[str, float]]):
+    content = "".join(t for t, _ in tokens)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"model": "extractor-v1", "choices": [{
+            "message": {"content": content},
+            "logprobs": {"content": [{"token": t, "logprob": lp} for t, lp in tokens]}}]})
+    return httpx.Client(base_url="http://llm/v1", transport=httpx.MockTransport(handler))
+
+
+def test_confidence_scores_only_reason_tokens():
+    # punctuation/copied fields are certain (logprob 0); only the reason label is uncertain
+    tokens = [('{"reason_code": "', 0.0), ("LAB", -1.0), ("OR_STRIKE", -0.5),
+              ('", "port": "NLRTM", "est_delay_hours": 48, "hold_code": null}', 0.0)]
+    r = LLMExtractor("http://llm/v1", client=_mock_llm_tokens(tokens)).extract("walkout")
+    assert r.parse_ok
+    assert abs(r.extraction.confidence - math.exp(-1.5)) < 1e-6  # not diluted to ~0.7

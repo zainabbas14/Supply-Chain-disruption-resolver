@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import time
 
 import httpx
@@ -16,6 +17,8 @@ from pydantic import ValidationError
 from resolver.extract.prompt import JSON_SCHEMA, build_messages
 from resolver.extract.rules import RuleExtractor
 from resolver.schemas import Extraction, ExtractionResult
+
+_REASON_VALUE = re.compile(r'"reason_code"\s*:\s*"([^"]*)"')
 
 
 class LLMExtractor:
@@ -53,13 +56,31 @@ class LLMExtractor:
 
     @staticmethod
     def _confidence(choice: dict) -> float:
-        """Geometric-mean token probability of the generation. Not calibrated by itself; M6
-        tracks its distribution as a drift signal and M2-eval reports its reliability."""
+        """P(reason_code value) = product of the probabilities of the tokens that spell it.
+
+        v1 used the geometric mean over *all* tokens; it read 1.00 on baseline and 0.99 on
+        unseen strike notices, because JSON punctuation and copied fields are near-certain and
+        drown out the one decision that matters. Scoring only the reason tokens fixes that.
+        Falls back to the all-token geometric mean if token text isn't returned.
+        """
         content = (choice.get("logprobs") or {}).get("content") or []
-        lps = [t["logprob"] for t in content if isinstance(t, dict) and "logprob" in t]
-        if not lps:
+        toks = [t for t in content if isinstance(t, dict) and "logprob" in t]
+        if not toks:
             return 0.5
-        return float(math.exp(sum(lps) / len(lps)))
+        if all("token" in t for t in toks):
+            text, spans, pos = "", [], 0
+            for t in toks:
+                spans.append((pos, pos + len(t["token"])))
+                text += t["token"]
+                pos += len(t["token"])
+            m = _REASON_VALUE.search(text)
+            if m:
+                a, b = m.span(1)
+                lp = [t["logprob"] for t, (s, e) in zip(toks, spans, strict=True)
+                      if s < b and e > a]
+                if lp:
+                    return float(math.exp(sum(lp)))
+        return float(math.exp(sum(t["logprob"] for t in toks) / len(toks)))
 
     def extract(self, text: str) -> ExtractionResult:
         t0 = time.perf_counter()

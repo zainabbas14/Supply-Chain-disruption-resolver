@@ -79,3 +79,30 @@ def test_worker_processes_escalates_and_dead_letters(service, drift_tables):
     stats = process_batch(service, q, "notices", "escalations", wait_s=0)
     assert stats == {"processed": 1, "escalated": 1, "dead_lettered": 1, "failed": 0}
     assert q.depth("escalations") == 1
+
+
+def test_shadow_rules_disagreement_is_logged(bundle, tmp_path, drift_tables):
+    """With an SLM primary, rules run in shadow and the log records whether they disagree."""
+    from resolver.adapters.blob import LocalBlobStore
+    from resolver.agent.rag import BM25Retriever
+    from resolver.agent.router import TriageService
+    from resolver.agent.routes import RouteOptimizer
+    from resolver.config import Settings
+    from resolver.extract.rules import RuleExtractor
+    from resolver.schemas import Extraction, ExtractionResult
+    from resolver.taxonomy import Reason
+
+    class FakeSLM:
+        backend, model_version = "llm", "extractor-test"
+
+        def extract(self, text):
+            return ExtractionResult(extraction=Extraction(reason_code=Reason.LABOR_STRIKE,
+                                                          port="NLRTM", confidence=0.9),
+                                    backend="llm", model_version="extractor-test")
+
+    svc = TriageService(extractor=FakeSLM(), shadow=RuleExtractor(), breach=bundle,
+                        optimizer=RouteOptimizer(), retriever=BM25Retriever(),
+                        blob=LocalBlobStore(tmp_path / "b"), settings=Settings())
+    svc.triage(make_request(drift_tables, lambda d: d.drift_tag == "port_strike"))
+    rec = json.loads(svc.blob.get(svc.blob.list("inference/")[0]).decode().splitlines()[-1])
+    assert rec["shadow_reason"] == "UNKNOWN" and rec["shadow_disagrees"] is True

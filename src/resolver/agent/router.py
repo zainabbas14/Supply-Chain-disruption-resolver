@@ -40,6 +40,7 @@ class TriageService:
         blob: BlobStore,
         settings: Settings,
         explainer: Callable | None = None,
+        shadow: Extractor | None = None,
     ):
         self.extractor = extractor
         self.breach = breach
@@ -48,6 +49,10 @@ class TriageService:
         self.blob = blob
         self.s = settings
         self.explain = explainer or template_explanation
+        # Cheap rule extractor run next to the SLM. Their disagreement rate is a label-free drift
+        # signal: ~9% on baseline traffic vs 68-100% on unseen disruption types (M2.1 eval).
+        # Needed because the SLM never answers UNKNOWN, so UNKNOWN-rate goes blind once it ships.
+        self.shadow = shadow
 
     def score(self, req: TriageRequest):
         ext = self.extractor.extract(req.notice.text)
@@ -65,6 +70,8 @@ class TriageService:
     def triage(self, req: TriageRequest) -> TriageResult:
         t0 = time.perf_counter()
         ext, row, prob = self.score(req)
+        shadow_reason = (self.shadow.extract(req.notice.text).extraction.reason_code.value
+                         if self.shadow is not None else None)
         tier = self._tier(prob)
         unreadable_and_valuable = (
             ext.extraction.reason_code is Reason.UNKNOWN
@@ -85,7 +92,7 @@ class TriageService:
             result.citations = self.retriever.search(build_query(req.shipment, ext.extraction))
             result.explanation = self.explain(ext, prob, result.options, result.citations)
 
-        self._log(req, result, row, (time.perf_counter() - t0) * 1000)
+        self._log(req, result, row, (time.perf_counter() - t0) * 1000, shadow_reason)
         return result
 
     def record_feedback(self, fb: Feedback) -> str:
@@ -95,7 +102,8 @@ class TriageService:
         self.blob.append_line(key, json.dumps(record))
         return key
 
-    def _log(self, req: TriageRequest, res: TriageResult, row: dict, latency_ms: float) -> None:
+    def _log(self, req: TriageRequest, res: TriageResult, row: dict, latency_ms: float,
+             shadow_reason: str | None = None) -> None:
         """One JSON line per decision: inputs, features, outputs, versions. This is the
         production inference dataset M6 monitors (Azure: append blobs in the private account)."""
         now = datetime.now(UTC)
@@ -113,6 +121,9 @@ class TriageService:
             "risk_tier": res.risk_tier,
             "route": res.route,
             "top_option": res.options[0].kind if res.options else None,
+            "shadow_reason": shadow_reason,
+            "shadow_disagrees": None if shadow_reason is None
+            else shadow_reason != res.extraction.extraction.reason_code.value,
             "latency_ms": round(latency_ms, 2),
         }
         with contextlib.suppress(Exception):  # logging must never fail a triage

@@ -55,8 +55,31 @@ the extractor can't read the new vocabulary. Label-free early warning: the rule 
 rate on live traffic goes from ~14% to ~40% within days of drift onset (1,500-notice HTTP replay,
 p50 latency 21 ms). These are the signals M6 monitors.
 
-Rule extractor (baseline the SLM must beat): 85% reason accuracy on baseline notices, 0% on strike
-and terse-code notices.
+### Extractor: fine-tuned SLM vs rule baseline
+Qwen2.5-1.5B-Instruct, QLoRA on a free Colab T4 (~17 min), served as a 940 MB Q4_K_M GGUF by
+llama.cpp on CPU. Held-out notices only (separately simulated, seed 11); reason-code accuracy:
+
+| Slice | n | Rules | SLM |
+|---|---|---|---|
+| baseline (training distribution) | 216 | 86.6% | **100%** |
+| carrier switches to terse codes | 45 | 0% | **71%** |
+| port strike (unseen vocabulary) | 32 | 0% | 38% |
+| new customs code CH7 (unseen) | 7 | 29% | 100%* |
+
+Grammar-constrained decoding: **0% JSON parse failures**. p95 latency ~3 s on 4 CPU threads, so
+the SLM runs on the async queue path (ADR-002). *n=7; CH7 *hold code* copied correctly only 55%.
+
+**The finding that changed the design:** the SLM never answers `UNKNOWN`, even when it is wrong
+(0% vs the rules' 100% on strikes). It guesses `ROLLOVER` for 17 of 40 strike notices, and its
+whole-sequence confidence barely moves (1.00 → 0.99). The planned label-free drift signal
+(UNKNOWN rate) goes blind the moment the model ships. What works instead:
+
+| Label-free signal | baseline | terse codes | CH7 | strike |
+|---|---|---|---|---|
+| SLM vs shadow-rules disagreement | **9%** | **100%** | **68%** | **100%** |
+
+So the rule extractor now runs in shadow next to the SLM and every decision logs
+`shadow_disagrees`; confidence was changed to score only the `reason_code` tokens. Both feed M6.
 
 ## Quickstart (WSL2 / Linux)
 ```bash
@@ -104,13 +127,15 @@ infra/                emulator config; terraform (M4)
 - [x] **M3** API, worker, route optimizer, retrieval, explainer, inference logging
 - [ ] **M4** Terraform: VNet, internal ACA env, private endpoints, Key Vault, Managed Identity, ACR, AML, GitHub OIDC *(Azure window 1)*
 - [ ] **M5** APIM: rate limits, token quotas, shadow mirroring, per-team cost tracking
-- [ ] **M6** drift jobs: UNKNOWN rate, embedding MMD, confidence shift, calibration on matured labels
+- [x] **M2.1** SLM fine-tuned + evaluated through the serving path; shadow-rules disagreement signal
+- [ ] **M6** drift jobs: SLM/rules disagreement, reason-token confidence, embedding MMD, calibration on matured labels
 - [ ] **M7** closed loop: drift ∧ enough labels → retrain → eval gate → shadow → promote/rollback
 - [ ] **M8** full Azure demo, recordings, cost report *(Azure window 2)*
 
 ## Honest limitations
 - Data is **simulated** (no public carrier-notice stream exists). Drift is injected by the
   simulator; the README states effect sizes from that simulator, not from production.
-- The SLM is trained on Colab, not in CI; its metrics will be added once the GGUF is evaluated
-  through the serving path (`resolver-train eval-extractor --backend llm`).
+- The SLM is trained on Colab, not in CI (no GPU); CI tests the LLM client against a mocked
+  OpenAI-compatible endpoint. Its training data has no `UNKNOWN` examples, so it cannot abstain
+  yet - adding abstention examples is on the M7 backlog.
 - Carriers, contracts and the customs bulletin are fictional.

@@ -17,6 +17,9 @@
 
 # %%
 # !pip install -q unsloth
+# FIRST check you actually got a GPU - "T4 GPU" selected in the menu is not enough; if Colab had
+# none free it silently connects a CPU runtime (Unsloth then routes through unsloth_zoo/cpu):
+# import torch; assert torch.cuda.is_available(), "No GPU: Runtime > Disconnect and delete runtime"
 # from google.colab import files; files.upload()   # train.jsonl, val.jsonl
 
 # %%
@@ -73,7 +76,7 @@ trainer = SFTTrainer(
         num_train_epochs=HP["epochs"],
         learning_rate=HP["lr"],
         lr_scheduler_type="cosine",
-        warmup_ratio=0.03,
+        warmup_steps=15,  # transformers 5 removed warmup_ratio
         logging_steps=20,
         eval_strategy="steps",
         eval_steps=100,
@@ -116,6 +119,8 @@ with open("extractor-gguf/train_meta.json", "w") as f:
          "train_loss": stats.training_loss, "val_exact_match_50": ok / 50},
         f, indent=2,
     )
+# NOTE: Unsloth writes the quantized file to "extractor-gguf_gguf/<base>.Q4_K_M.gguf" (~940 MB);
+# "extractor-gguf/" holds the 16-bit merge (~3 GB) and can be deleted.
 # Optional: push to your HF account (free) so Container Apps can pull it in M4:
 # model.push_to_hub_gguf("Zain9989/disruption-extractor-gguf", tokenizer,
 #                        quantization_method="q4_k_m", token="hf_...")
