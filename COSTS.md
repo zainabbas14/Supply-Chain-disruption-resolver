@@ -39,4 +39,4 @@ training and Hugging Face hosting are free.
 | Date | Session | Resources | Duration | Cost (Cost Mgmt) | Credit left | Destroyed? |
 |---|---|---|---|---|---|---|
 | 2026-12-16 | account created | – | – | $0 | $200 | n/a |
-| 2026-12-17 | Window 1, session 1 | 40 (M4 core, no AML compute, no APIM) | ~75 min up (apply 15 min + verify + destroy 26 min) | TBD (Cost Mgmt lags ~24 h) | TBD | ✅ 40 destroyed, no rg-dr-* left |
+| 2026-12-17 | Window 1, session 1 | 40 (M4 core, no AML compute, no APIM) | ~75 min up (apply 15 min + verify + destroy 26 min) | $0.02 (VNet/private endpoints $0.02, DNS + Key Vault <$0.01) | ~$199.98 | ✅ 40 destroyed, no rg-dr-* left |
