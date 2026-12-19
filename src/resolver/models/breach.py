@@ -71,23 +71,39 @@ def fingerprint(df: pd.DataFrame) -> str:
 
 
 def temporal_split(df: pd.DataFrame, fracs=(0.7, 0.1, 0.1, 0.1)):
-    """train / early-stop / calibration / test, ordered by notice time - never shuffled."""
+    """train / early-stop / calibration / test, ordered by notice time - never shuffled.
+
+    With a `source` column (M7 retraining: original training set + production rows) each source
+    is split over its own time range and the parts are concatenated. A single global time split
+    would put every production row - they are the newest - into early-stop/calibration/test and
+    none into training; up-weighting them then changes nothing (found in the M7 simulation)."""
+    if "source" in df.columns and df["source"].nunique() > 1:
+        per = [temporal_split(g.drop(columns="source"), fracs) for _, g in df.groupby("source")]
+        return [pd.concat([p[i] for p in per]).sort_values("received_at").reset_index(drop=True)
+                for i in range(len(fracs))]
     df = df.sort_values("received_at").reset_index(drop=True)
     cuts = [0, *np.cumsum([int(len(df) * f) for f in fracs[:-1]]).tolist(), len(df)]
     return [df.iloc[a:b] for a, b in zip(cuts[:-1], cuts[1:], strict=True)]
 
 
 def train(df: pd.DataFrame, version: str | None = None, seed: int = 0) -> BreachModelBundle:
+    """Optional `sample_weight` column: used by M7 to up-weight production rows so a few
+    thousand drifted examples aren't drowned out by the original training set."""
     tr, es, cal, te = temporal_split(df)
+
+    def w(part):
+        return part["sample_weight"].to_numpy() if "sample_weight" in part else None
+
     model = lgb.LGBMClassifier(**PARAMS, random_state=seed)
     model.fit(
-        tr[FEATURES], tr["breached"].astype(int),
+        tr[FEATURES], tr["breached"].astype(int), sample_weight=w(tr),
         eval_set=[(es[FEATURES], es["breached"].astype(int))],
+        eval_sample_weight=None if w(es) is None else [w(es)],
         callbacks=[lgb.early_stopping(50, verbose=False)],
     )
     raw_cal = model.predict_proba(cal[FEATURES])[:, 1]
     iso = IsotonicRegression(out_of_bounds="clip", y_min=0.0, y_max=1.0)
-    iso.fit(raw_cal, cal["breached"].astype(int))
+    iso.fit(raw_cal, cal["breached"].astype(int), sample_weight=w(cal))
 
     now = datetime.now(UTC)
     bundle = BreachModelBundle(

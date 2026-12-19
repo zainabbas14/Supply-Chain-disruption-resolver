@@ -34,6 +34,7 @@ flowchart LR
 | Agent ranks options **deterministically**; LLM only explains | No invented ports or contract terms; every number is cited and unit-tested against the docs | [003](docs/adr/0003-deterministic-rerouting.md) |
 | Breach model trains on **extractor output**, not ground truth | No train/serve skew: it sees the same noisy fields it gets in production | – |
 | Labels **mature late** (arrival time) | Real logistics: you act days before you know. Drift checks must respect label latency | – |
+| Promote only on a significant improvement; extractor is the fast lever | Breach-model gains need late labels; early "improvements" were noise | [006](docs/adr/0006-retraining-two-levers.md) |
 | Drift detected without labels; labels only gate retraining | Outcomes arrive late and the first ones are biased | [005](docs/adr/0005-drift-monitoring-and-retrain-trigger.md) |
 | Local-first, two short Azure windows | $0 budget on a 30-day free credit | [001](docs/adr/0001-local-first-two-azure-windows.md), [COSTS](COSTS.md) |
 | Private where it protects data, documented where it doesn't (yet) | Free trial can't afford Premium SKUs; gaps are listed, not hidden | [004](docs/adr/0004-network-isolation-on-a-free-trial.md) |
@@ -110,6 +111,30 @@ What the simulation taught (each one changed the code):
 
 `make monitor-sim` reproduces it; `resolver-monitor run` evaluates a window of a real log store.
 
+### Retraining (M7): don't promote on noise, and know which lever is fast
+After M6's `retrain` signal, the pipeline retrains weekly and promotes only on evidence
+([ADR-006](docs/adr/0006-retraining-two-levers.md)):
+
+| As of | Outcome | Evidence |
+|---|---|---|
+| 13 Nov · 20 Nov · 27 Nov · 4 Dec | **held champion** | Brier difference 95% CI includes 0; 2,522 → 759 outcomes still pending |
+| 15 Dec | **promoted** | Brier −0.023, 95% CI [−0.036, −0.011]; UNKNOWN-slice gap +0.155 → +0.104 |
+
+The surprise: **retraining the breach model early doesn't help - even with perfect extraction**
+(tested by replaying the same traffic with ground-truth extraction). Outcomes for the drifted
+shipments arrive last, so label latency, not feature quality, limits the model for ~6 weeks.
+The fast lever is the extractor: coordinators review suspect notices → SFT v2 (+ `UNKNOWN`
+abstention examples) → a correctly read `LABOR_STRIKE` triggers the deterministic strike
+playbook immediately.
+
+Bugs the simulation exposed in my first version, each fixed and tested: a "lower Brier wins" gate
+that flip-flopped on noise (→ paired bootstrap), holdouts split by notice arrival instead of label
+arrival (→ empty holdouts), and a global time split that put every production row into the
+calibration/test tail so up-weighting did nothing (→ per-source split).
+
+`make retrain-sim` reproduces the table; `resolver-retrain status | promote | rollback` manage
+the MLflow `@champion` / `@challenger` / `@previous_champion` aliases.
+
 ### Azure window 1 (2026-12-17): deployed, verified, destroyed
 40 resources applied from Terraform in Central India on a free-trial subscription, verified, and
 torn down the same day (`Destroy complete! Resources: 40 destroyed`). Evidence:
@@ -175,7 +200,7 @@ infra/                emulator config; terraform (M4)
 - [ ] **M5** APIM: rate limits, token quotas, shadow mirroring, per-team cost tracking
 - [x] **M2.1** SLM fine-tuned + evaluated through the serving path; shadow-rules disagreement signal
 - [x] **M6** drift monitoring: label-free signals + sliced calibration on matured labels → `ok / investigate / collect_labels / retrain` ([ADR-005](docs/adr/0005-drift-monitoring-and-retrain-trigger.md))
-- [ ] **M7** closed loop: drift ∧ enough labels → retrain → eval gate → shadow → promote/rollback
+- [x] **M7** retraining: label-time split, bootstrap-significant gate, shadow guard, MLflow promote/rollback; extractor SFT v2 with abstention ([ADR-006](docs/adr/0006-retraining-two-levers.md))
 - [ ] **M8** full Azure demo, recordings, cost report *(Azure window 2)*
 
 ## Honest limitations

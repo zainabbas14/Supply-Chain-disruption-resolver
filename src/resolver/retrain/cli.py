@@ -1,0 +1,170 @@
+"""resolver-retrain run | simulate | sft-v2 | promote | rollback | status
+
+  resolver-retrain simulate                     # M7 demo on the M6 simulation logs, $0
+  resolver-retrain run --as-of 2026-12-15 --force --register --promote
+  resolver-retrain sft-v2 --as-of 2026-11-13 --budget 300
+  resolver-retrain status | rollback
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import warnings
+from pathlib import Path
+
+import pandas as pd
+
+warnings.filterwarnings("ignore", category=UserWarning)
+warnings.filterwarnings("ignore", message=".*eval_set.*")
+warnings.filterwarnings("ignore", category=FutureWarning)
+os.environ.setdefault("MLFLOW_DISABLE_TELEMETRY", "true")
+
+
+def _inputs(args):
+    from resolver.adapters.blob import LocalBlobStore
+    from resolver.data.features import build_training_frame
+    from resolver.extract.rules import RuleExtractor
+    from resolver.monitoring.data import load_outcomes
+    from resolver.retrain.dataset import load_served_features
+    from resolver.sim.cli import load
+
+    store = LocalBlobStore(args.logs)
+    served = load_served_features(store)
+    outcomes = pd.concat([load_outcomes(f"{d}/outcomes.parquet")
+                          for d in (args.baseline, args.drift)])
+    base = build_training_frame(load(args.baseline), RuleExtractor())
+    return store, served, outcomes, base
+
+
+def _champion(uri: str):
+    from resolver.serving.factory import load_breach_model
+
+    return load_breach_model(uri)
+
+
+def cmd_run(args):
+    from resolver.retrain.pipeline import run
+
+    store, served, outcomes, base = _inputs(args)
+    res, _ = run(champion=_champion(args.champion), baseline_frame=base, served=served,
+                 outcomes=outcomes, as_of=args.as_of, trigger_decision=args.trigger,
+                 force=args.force, since=args.since, production_weight=args.weight,
+                 register=args.register, promote=args.promote, store=store)
+    print(res.to_markdown())
+
+
+def cmd_simulate(args):
+    """Run the pipeline weekly after the first `retrain` signal (13 Nov in the M6 simulation).
+    The champion evolves: once a challenger is promoted it becomes the next run's champion."""
+    from resolver.retrain.pipeline import run
+
+    store, served, outcomes, base = _inputs(args)
+    champion = _champion(args.champion)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    rows, reports = [], []
+    for as_of in args.dates.split(","):
+        res, challenger = run(champion=champion, baseline_frame=base, served=served,
+                              outcomes=outcomes, as_of=as_of, force=True, since=args.since,
+                              production_weight=args.weight, promote=True)
+        checks = {c["check"]: c for c in res.gate.get("checks", [])}
+        sig = checks.get("recent_brier_improves_significantly", {})
+        rows.append({
+            "as_of": as_of, "champion": res.champion_version, "outcome": res.outcome,
+            "recent_holdout": res.data.get("recent_holdout_rows"),
+            "pending_outcomes": res.data.get("unmatured_production_rows"),
+            "brier_diff_ci": sig.get("detail", "").split("; ")[-1] if sig else "n/a",
+            "worst_slice": checks.get("worst_slice_not_worse", {}).get("detail", "n/a"),
+        })
+        reports.append(res.to_dict())
+        if res.outcome == "promoted":
+            champion = challenger
+    tl = pd.DataFrame(rows)
+    (out / "retrain_timeline.md").write_text(tl.to_markdown(index=False))
+    (out / "retrain_reports.json").write_text(json.dumps(reports, indent=2, default=str))
+    print(tl.to_markdown(index=False))
+
+
+def cmd_sft_v2(args):
+    from resolver.monitoring.data import load_decisions
+    from resolver.retrain.sft_v2 import build
+
+    store, *_ = _inputs(args)
+    decisions = load_decisions(store)
+    gt = pd.concat([pd.read_parquet(f"{d}/notices.parquet") for d in (args.baseline, args.drift)])
+    meta = build(decisions, gt, args.v1, args.out, args.as_of, budget=args.budget,
+                 n_abstain=args.abstain)
+    print(json.dumps(meta, indent=2, default=str))
+
+
+def cmd_status(args):
+    from resolver.models.registry import aliases
+
+    print(json.dumps(aliases(), indent=2))
+
+
+def cmd_promote(args):
+    from resolver.models.registry import promote
+
+    print(json.dumps(promote(args.version), indent=2))
+
+
+def cmd_rollback(args):
+    from resolver.models.registry import rollback
+
+    print(json.dumps(rollback(), indent=2))
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="resolver-retrain")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def common(s):
+        s.add_argument("--logs", default="reports/drift_sim/blob", help="inference log root")
+        s.add_argument("--baseline", default="data/raw/baseline")
+        s.add_argument("--drift", default="data/raw/drift")
+        s.add_argument("--since", default="2026-10-31",
+                       help="production rows from here on (first day after the training data)")
+
+    r = sub.add_parser("run")
+    common(r)
+    r.add_argument("--as-of", required=True)
+    r.add_argument("--champion", default="artifacts/breach_model/bundle.joblib")
+    r.add_argument("--trigger", default="retrain", help="M6 decision for this window")
+    r.add_argument("--force", action="store_true")
+    r.add_argument("--weight", type=float, default=4.0)
+    r.add_argument("--register", action="store_true")
+    r.add_argument("--promote", action="store_true")
+    r.set_defaults(fn=cmd_run)
+
+    s = sub.add_parser("simulate")
+    common(s)
+    s.add_argument("--champion", default="artifacts/breach_model/bundle.joblib")
+    s.add_argument("--dates", default="2026-11-13,2026-11-20,2026-11-27,2026-12-04,2026-12-15")
+    s.add_argument("--weight", type=float, default=4.0)
+    s.add_argument("--out", default="reports/retrain_sim")
+    s.set_defaults(fn=cmd_simulate)
+
+    v = sub.add_parser("sft-v2")
+    common(v)
+    v.add_argument("--as-of", default="2026-11-13")
+    v.add_argument("--budget", type=int, default=300)
+    v.add_argument("--abstain", type=int, default=200)
+    v.add_argument("--v1", default="data/sft/v1")
+    v.add_argument("--out", default="data/sft/v2")
+    v.set_defaults(fn=cmd_sft_v2)
+
+    sub.add_parser("status").set_defaults(fn=cmd_status)
+    pr = sub.add_parser("promote")
+    pr.add_argument("version")
+    pr.set_defaults(fn=cmd_promote)
+    sub.add_parser("rollback").set_defaults(fn=cmd_rollback)
+
+    args = p.parse_args(argv)
+    args.fn(args)
+
+
+if __name__ == "__main__":
+    main()

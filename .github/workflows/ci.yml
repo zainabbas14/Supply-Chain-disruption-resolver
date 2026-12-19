@@ -70,6 +70,13 @@ jobs:
           python -c "import json; s=json.load(open('reports/drift_sim/summary.json')); \
             f=s['first_day_per_decision']; print(f); \
             assert f['investigate'] or f['collect_labels'] or f['retrain'], 'drift not detected'"
+      - name: retraining pipeline (M7)
+        run: |
+          python -m resolver.data.sft --data data/raw/baseline --out data/sft/v1
+          DAY=$(python -c "import json; f=json.load(open('reports/drift_sim/summary.json'))['first_day_per_decision']; print(f['retrain'] or f['collect_labels'] or f['investigate'])")
+          resolver-retrain run --as-of "$DAY" --force --since 2026-10-01 | tee retrain.md
+          grep -q "Gate check" retrain.md
+          resolver-retrain sft-v2 --as-of "$DAY" --since 2026-10-01 --budget 60 --abstain 40
       - uses: actions/upload-artifact@v7
         with:
           name: smoke-report
@@ -77,6 +84,7 @@ jobs:
             train.json
             artifacts/breach_model/metadata.json
             reports/drift_sim/
+            retrain.md
 
   terraform:
     # Static checks only: no Azure credentials, no state, $0. `plan`/`apply` run from the laptop in

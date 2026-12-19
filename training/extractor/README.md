@@ -21,3 +21,14 @@
 Expected story: SLM >> rules on the long-tail baseline phrasing; **both** fail on the drift set
 (strike vocabulary, CH7, terse carrier codes) - that failure is what M6 detects and M7 fixes by
 retraining on human-corrected drift notices.
+
+## v2 after drift (M7)
+`make sft-v2` writes `data/sft/v2/` = v1 + 225 reviewed suspect notices (incl. 49 strike, 53 terse-code, 11 CH7 in the 300-notice review) + 150 `UNKNOWN`
+abstention examples (coordinator review simulated with simulator ground truth). Train it with the
+same Colab script (upload `data/sft/v2/train.jsonl` + `val.jsonl`), serve the new GGUF, then
+compare v1 vs v2 on drift neither has trained on:
+```bash
+resolver-train eval-extractor --data data/sft/v2/heldout --backend llm --mlflow
+```
+Rules score 40% reason accuracy on that held-out set. Expect v2 to read strike and terse-code
+notices it previously guessed at, and to answer `UNKNOWN` on unreadable text instead of guessing.

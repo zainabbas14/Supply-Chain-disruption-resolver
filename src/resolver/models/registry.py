@@ -79,3 +79,41 @@ def log_extractor_eval(backend: str, model_version: str, metrics: dict) -> str:
         mlflow.set_tags({"backend": backend, "model_version": model_version})
         mlflow.log_metrics(_flatten(metrics))
         return run.info.run_id
+
+
+# --- M7: champion / challenger lifecycle --------------------------------------------------------
+def aliases(name: str = BREACH_MODEL_NAME) -> dict[str, str]:
+    """{'champion': '3', 'previous_champion': '2', 'challenger': '4'} - empty if unregistered."""
+    from mlflow import MlflowClient
+    from mlflow.exceptions import MlflowException
+
+    try:
+        return {k: str(v) for k, v in MlflowClient().get_registered_model(name).aliases.items()}
+    except MlflowException:
+        return {}
+
+
+def promote(version: str, name: str = BREACH_MODEL_NAME) -> dict[str, str]:
+    """challenger -> champion; the old champion is kept as previous_champion for rollback."""
+    from mlflow import MlflowClient
+
+    client = MlflowClient()
+    current = aliases(name).get("champion")
+    if current and current != str(version):
+        client.set_registered_model_alias(name, "previous_champion", current)
+    client.set_registered_model_alias(name, "champion", str(version))
+    return aliases(name)
+
+
+def rollback(name: str = BREACH_MODEL_NAME) -> dict[str, str]:
+    """Swap champion and previous_champion. Serving picks it up on the next revision/restart
+    (RESOLVER_BREACH_MODEL_URI=models:/breach-model@champion)."""
+    from mlflow import MlflowClient
+
+    client = MlflowClient()
+    a = aliases(name)
+    if "previous_champion" not in a:
+        raise RuntimeError("no previous_champion to roll back to")
+    client.set_registered_model_alias(name, "champion", a["previous_champion"])
+    client.set_registered_model_alias(name, "previous_champion", a["champion"])
+    return aliases(name)

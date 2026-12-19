@@ -39,6 +39,7 @@ dev = [
 resolver-sim = "resolver.sim.cli:main"
 resolver-train = "resolver.models.train:main"
 resolver-monitor = "resolver.monitoring.cli:main"
+resolver-retrain = "resolver.retrain.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
