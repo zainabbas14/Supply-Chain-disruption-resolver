@@ -34,6 +34,7 @@ flowchart LR
 | Agent ranks options **deterministically**; LLM only explains | No invented ports or contract terms; every number is cited and unit-tested against the docs | [003](docs/adr/0003-deterministic-rerouting.md) |
 | Breach model trains on **extractor output**, not ground truth | No train/serve skew: it sees the same noisy fields it gets in production | – |
 | Labels **mature late** (arrival time) | Real logistics: you act days before you know. Drift checks must respect label latency | – |
+| Drift detected without labels; labels only gate retraining | Outcomes arrive late and the first ones are biased | [005](docs/adr/0005-drift-monitoring-and-retrain-trigger.md) |
 | Local-first, two short Azure windows | $0 budget on a 30-day free credit | [001](docs/adr/0001-local-first-two-azure-windows.md), [COSTS](COSTS.md) |
 | Private where it protects data, documented where it doesn't (yet) | Free trial can't afford Premium SKUs; gaps are listed, not hidden | [004](docs/adr/0004-network-isolation-on-a-free-trial.md) |
 
@@ -82,6 +83,32 @@ whole-sequence confidence barely moves (1.00 → 0.99). The planned label-free d
 
 So the rule extractor now runs in shadow next to the SLM and every decision logs
 `shadow_disagrees`; confidence was changed to score only the `reason_code` tokens. Both feed M6.
+
+### Drift monitoring (M6): caught on day 2, without waiting for labels
+4,548 notices replayed through the real triage service: 5 reference days, then a Rotterdam port
+strike, a new customs code (CH7) and a carrier switching to terse EDI codes, starting 3 Nov.
+One drift report per day ([ADR-005](docs/adr/0005-drift-monitoring-and-retrain-trigger.md)):
+
+![drift timeline](docs/img/drift_timeline.png)
+
+| Day | Drifted share of traffic | Decision | Why |
+|---|---|---|---|
+| 31 Oct - 4 Nov | 0-7% | `ok` | no signal moved |
+| **5 Nov** | 7% | `investigate` | UNKNOWN rate + low-confidence rate rising |
+| **10 Nov** | 21% | `collect_labels` | 3 label-free alerts, only 152 labels from suspect traffic |
+| **13 Nov** | 23% | `retrain` | drift confirmed and 219 suspect-traffic labels (M7 trigger) |
+
+What the simulation taught (each one changed the code):
+- **Labels are late and biased.** A week into the strike, 6 of 317 strike shipments had a known
+  outcome. The 19-point under-prediction was only measurable ~3 months later: the first labels to
+  mature come from short voyages the model already gets right.
+- **Aggregate calibration hides it** (overall gap within ±0.06 throughout) → calibration is
+  checked per slice.
+- **Raw-text MMD flags ID churn** (p=0.005 on days with zero drift) → digits are masked first.
+- **"Enough labels" must mean labels from the drifted traffic** - 817 new labels a week in were
+  almost all normal shipments → only suspect decisions count toward the retrain trigger.
+
+`make monitor-sim` reproduces it; `resolver-monitor run` evaluates a window of a real log store.
 
 ### Azure window 1 (2026-12-17): deployed, verified, destroyed
 40 resources applied from Terraform in Central India on a free-trial subscription, verified, and
@@ -147,7 +174,7 @@ infra/                emulator config; terraform (M4)
 - [x] **M4** Terraform (validate, tflint, Checkov 78/0) applied in Azure window 1: VNet, ACA env, private endpoints, Key Vault, managed identities, AML, GitHub OIDC - verified and destroyed - [runbook](infra/terraform/README.md), [ADR-004](docs/adr/0004-network-isolation-on-a-free-trial.md)
 - [ ] **M5** APIM: rate limits, token quotas, shadow mirroring, per-team cost tracking
 - [x] **M2.1** SLM fine-tuned + evaluated through the serving path; shadow-rules disagreement signal
-- [ ] **M6** drift jobs: SLM/rules disagreement, reason-token confidence, embedding MMD, calibration on matured labels
+- [x] **M6** drift monitoring: label-free signals + sliced calibration on matured labels → `ok / investigate / collect_labels / retrain` ([ADR-005](docs/adr/0005-drift-monitoring-and-retrain-trigger.md))
 - [ ] **M7** closed loop: drift ∧ enough labels → retrain → eval gate → shadow → promote/rollback
 - [ ] **M8** full Azure demo, recordings, cost report *(Azure window 2)*
 

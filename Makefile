@@ -5,7 +5,7 @@ export MLFLOW_DISABLE_TELEMETRY := true
 export DO_NOT_TRACK := true
 DRIFT := port_strike:NLRTM,new_customs_code,carrier_format_change
 
-.PHONY: help install lint test data sft train eval-extractor serve up up-bus up-slm down smoke clean \
+.PHONY: help install lint test data sft train eval-extractor serve up up-bus up-slm down smoke clean monitor-sim \
 	tf-init tf-check tf-plan tf-apply tf-destroy tf-verify upload-model
 
 help:  ## list targets
@@ -35,6 +35,10 @@ train:  ## train breach model, eval on drift, log + register in MLflow as @champ
 eval-extractor:  ## rule-baseline extractor metrics on baseline + drift (logged to MLflow)
 	resolver-train eval-extractor --data data/raw/baseline --mlflow
 	resolver-train eval-extractor --data data/raw/drift --mlflow
+
+monitor-sim:  ## M6 drift demo: replay baseline tail + drift through the API code, evaluate day by day
+	resolver-monitor simulate --out reports/drift_sim
+	@echo "-> reports/drift_sim/{timeline.md,timeline.png,reports.json,summary.json}"
 
 serve:  ## run API locally on :8000 (filesystem blob, in-memory queue)
 	uvicorn resolver.serving.app:app --reload --port 8000

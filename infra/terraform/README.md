@@ -26,6 +26,7 @@ az login --use-device-code
 
 cd infra/terraform && cp example.tfvars terraform.tfvars
 # fill subscription_id (az account show --query id -o tsv), session, admin_ips (curl -s https://api.ipify.org)
+# home IPs change: re-check admin_ips at the start of EVERY session
 ```
 After the first CI run on `main`, make the GHCR package public once: GitHub → your profile →
 Packages → `supply-chain-disruption-resolver` → Package settings → Change visibility → Public.
@@ -79,5 +80,6 @@ Then log the session in `COSTS.md` (Cost Management shows spend after ~8-24 h).
 | Storage/KV `403` from your laptop | your IP changed: update `admin_ips`, plan, apply |
 | Container Apps environment fails with a capacity error | set `location = "uaenorth"` (quota verified there too) |
 | Destroy stuck on the ACA subnet | the environment releases the subnet slowly; re-run `make tf-destroy` |
+| `AADSTS530035` (blocked by security defaults) on `az login --use-device-code` | use `az login --tenant <id>`, paste the printed URL into your Windows browser; `sudo apt install wslu` + `BROWSER=wslview` makes it automatic |
 | `unable to build authorizer ... AzureCli` | CLI login expired: `az login --use-device-code`, re-run |
 | `SubscriptionNotRegistered` | `az provider register -n <namespace>` (all needed ones were registered 2026-12-17) |

@@ -63,12 +63,20 @@ jobs:
           resolver-sim replay --data data/raw/drift --limit 100 | tee replay.txt
           grep -q "failed=0" replay.txt
           test -n "$(ls .local/blob/inference/*/*.jsonl)"
+      - name: drift monitoring simulation (M6)
+        run: |
+          resolver-monitor simulate --tail-days 4 --ref-days 3 --min-daily 20 --min-labels 50 \
+            --out reports/drift_sim | tail -15
+          python -c "import json; s=json.load(open('reports/drift_sim/summary.json')); \
+            f=s['first_day_per_decision']; print(f); \
+            assert f['investigate'] or f['collect_labels'] or f['retrain'], 'drift not detected'"
       - uses: actions/upload-artifact@v7
         with:
           name: smoke-report
           path: |
             train.json
             artifacts/breach_model/metadata.json
+            reports/drift_sim/
 
   terraform:
     # Static checks only: no Azure credentials, no state, $0. `plan`/`apply` run from the laptop in

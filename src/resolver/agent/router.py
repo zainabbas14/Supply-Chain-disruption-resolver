@@ -115,6 +115,10 @@ class TriageService:
             "notice_id": res.notice_id,
             "notice_text": req.notice.text,
             "notice_source": req.notice.source,
+            # event time: monitoring windows by when the notice happened, not when we processed it
+            # (replays, backfills and queue lag would otherwise smear drift across windows)
+            "received_at": req.notice.received_at.isoformat(),
+            "cargo_value_usd": req.shipment.cargo_value_usd,
             "features": {k: (None if v != v else v) for k, v in row.items()},  # NaN -> null
             "extraction": res.extraction.model_dump(mode="json"),
             "breach_probability": res.breach_probability,
