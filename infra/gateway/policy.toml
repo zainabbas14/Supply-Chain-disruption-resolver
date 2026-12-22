@@ -1,0 +1,46 @@
+# Local gateway policy (M5). infra/terraform/apim.tf renders the same numbers into APIM
+# products, subscriptions and policies - keep the two in step (ADR-007).
+# Subscription keys come from env vars (compose: .env / dev defaults; Azure: Key Vault).
+
+[backend]
+primary = "${PRIMARY_URL:-http://api:8000}"
+secret_env = "RESOLVER_GATEWAY_SECRET"
+timeout_s = 60
+
+[shadow]
+# a sampled copy of live traffic goes to the shadow revision (challenger SLM); fire-and-forget
+url = "${SHADOW_URL:-}"
+sample = 0.25
+paths = ["/v1/triage", "/v1/extract"]
+
+[cost]
+# Showback, not a bill. The SLM is self-hosted, so a team's cost = the model's running cost x its
+# token share. This rate is a PLACEHOLDER until M8 measures it: (Cost Management cost of the
+# llama Container App for the session) / (tokens served in that session). Inside the free
+# grants (ACA 180k vCPU-s/month, APIM Consumption 1M calls/month) the real bill is $0 (ADR-007).
+per_1k_tokens_usd = 0.0007
+per_call_usd = 0.0
+
+[[team]]
+name = "ops-emea"
+key_env = "GW_KEY_OPS_EMEA"
+rate_limit_calls = 60
+rate_limit_period_s = 60
+quota_calls = 20000
+token_budget = 2000000
+
+[[team]]
+name = "ops-apac"
+key_env = "GW_KEY_OPS_APAC"
+rate_limit_calls = 20
+rate_limit_period_s = 60
+quota_calls = 5000
+token_budget = 1000000
+
+[[team]]
+name = "analytics"     # batch re-scoring: generous calls, tight LLM budget
+key_env = "GW_KEY_ANALYTICS"
+rate_limit_calls = 60
+rate_limit_period_s = 60
+quota_calls = 50000
+token_budget = 30000

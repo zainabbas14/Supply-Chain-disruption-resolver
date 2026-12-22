@@ -1,0 +1,24 @@
+<!-- Product (= team) scope: Consumption-tier limits per subscription, then the team identity and
+     LLM token budget the API enforces (serving/metering.py). Mirrors infra/gateway/policy.toml. -->
+<policies>
+  <inbound>
+    <base />
+    <rate-limit calls="${rate_limit_calls}" renewal-period="${rate_limit_period_s}" />
+    <quota calls="${quota_calls}" renewal-period="86400" />
+    <set-header name="x-team" exists-action="override">
+      <value>${team}</value>
+    </set-header>
+    <set-header name="x-team-token-budget" exists-action="override">
+      <value>${token_budget}</value>
+    </set-header>
+  </inbound>
+  <backend>
+    <base />
+  </backend>
+  <outbound>
+    <base />
+  </outbound>
+  <on-error>
+    <base />
+  </on-error>
+</policies>

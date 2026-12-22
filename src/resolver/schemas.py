@@ -60,6 +60,7 @@ class ExtractionResult(BaseModel):
     model_version: str
     parse_ok: bool = True
     latency_ms: float = 0.0
+    tokens: int = 0  # LLM prompt+completion tokens spent (0 for rules); metered per team (M5)
 
 
 class RouteOption(BaseModel):

@@ -39,6 +39,7 @@ def _mock_llm(content: str, status: int = 200):
         assert body["messages"][0]["content"] == SYSTEM_PROMPT
         return httpx.Response(status, json={
             "model": "extractor-v1",
+            "usage": {"prompt_tokens": 410, "completion_tokens": 31, "total_tokens": 441},
             "choices": [{"message": {"content": content},
                          "logprobs": {"content": [{"logprob": -0.05}, {"logprob": -0.15}]}}],
         })
@@ -52,6 +53,7 @@ def test_llm_extractor_parses_json():
     assert r.parse_ok and r.backend == "llm" and r.model_version == "extractor-v1"
     assert r.extraction.reason_code is Reason.LABOR_STRIKE and r.extraction.port == "NLRTM"
     assert 0.85 < r.extraction.confidence < 0.95
+    assert r.tokens == 441  # metered per team at the API (M5)
 
 
 def test_llm_extractor_falls_back_on_garbage():

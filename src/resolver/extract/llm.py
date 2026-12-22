@@ -90,9 +90,12 @@ class LLMExtractor:
             payload = json.loads(choice["message"]["content"])
             e = Extraction(**payload, confidence=self._confidence(choice))
             served = data.get("model") or self.model
+            usage = data.get("usage") or {}
             return ExtractionResult(
                 extraction=e, backend=self.backend, model_version=served,
                 latency_ms=(time.perf_counter() - t0) * 1000,
+                tokens=int(usage.get("total_tokens")
+                           or usage.get("prompt_tokens", 0) + usage.get("completion_tokens", 0)),
             )
         except (httpx.HTTPError, KeyError, IndexError, json.JSONDecodeError, ValidationError,
                 TypeError):

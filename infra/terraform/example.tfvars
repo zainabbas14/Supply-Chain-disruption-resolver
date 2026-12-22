@@ -5,3 +5,5 @@ admin_ips       = ["203.0.113.7"] # curl -s https://api.ipify.org
 alert_email     = ""              # optional: budget alerts
 # location         = "centralindia"
 # enable_aml_compute = true       # only when you are about to run an AML job
+# enable_apim   = true            # M5/Window 2: APIM Consumption (first 1M calls/month free)
+# enable_shadow = true            # + shadow app receiving a sample of served traffic

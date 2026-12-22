@@ -149,6 +149,29 @@ calibration/test tail so up-weighting did nothing (→ per-source split).
 `make retrain-sim` reproduces the table; `resolver-retrain status | promote | rollback` manage
 the MLflow `@champion` / `@challenger` / `@previous_champion` aliases.
 
+### Gateway (M5): rate limits, token budgets, shadow traffic - same rules locally and in APIM
+A local gateway (`resolver-gateway`, compose profile `gateway`) implements exactly what Azure API
+Management's **Consumption** tier can enforce, configured by one policy file that
+`infra/terraform/apim.tf` renders into APIM products, subscriptions and policies
+([ADR-007](docs/adr/0007-gateway-apim-consumption.md)). `make gateway-sim` (in-process, $0, also
+in CI) drives three teams through it:
+
+| team | calls | served | 429 rate limit | 403 token budget | LLM tokens | mirrored to shadow |
+|---|---|---|---|---|---|---|
+| ops-emea (steady) | 150 | 150 | 0 | 0 | 38,025 | 23 |
+| ops-apac (12-second burst, 20/min) | 150 | 122 | **28** | 0 | 30,814 | 38 |
+| analytics (30k tokens/day) | 150 | 120 | 0 | **30** | 30,238 | 29 |
+| no / wrong key | 1 | 0 | 401 | - | - | - |
+
+Design points: APIM Consumption has no `llm-token-limit`, and SLM calls never cross the gateway
+anyway (API → llama), so **token budgets are enforced in the API**, keyed by the team the gateway
+stamps. The API rejects traffic that lacks the gateway's secret, because Consumption can't reach
+a private network. Clients can't spoof their team or budget. Only traffic production *served* is
+mirrored to the shadow; shadow decisions go to `shadow/`, never to the dataset M6 monitors, and
+`resolver-gateway report` pairs them with production per notice. Offline both sides run the rule
+extractor, so token counts are estimated (~4 chars/token) and agreement is trivially 100%. With
+`make up-gateway`, SLM v3 serves and v2 shadows, using real tokens.
+
 ### Azure window 1 (2026-12-17): deployed, verified, destroyed
 40 resources applied from Terraform in Central India on a free-trial subscription, verified, and
 torn down the same day (`Destroy complete! Resources: 40 destroyed`). Evidence:
@@ -177,7 +200,8 @@ resolver-sim replay --data data/raw/drift --limit 300   # push drift traffic thr
 ```
 Compose (Azure stand-ins): `make up` (Azurite + API) · `make up-bus` (+ Service Bus emulator +
 worker; set `ACCEPT_EULA=Y` and `SQL_PASSWORD` in `.env`) · `make up-slm` (+ llama.cpp serving
-`models/extractor.gguf`) · `docker compose --profile mlops up mlflow` (MLflow UI on :5000).
+`models/extractor.gguf`) · `make up-gateway` (+ gateway on :8088 and a shadow revision serving
+`models/extractor-shadow.gguf`) · `docker compose --profile mlops up mlflow` (MLflow UI on :5000).
 
 Extractor fine-tuning (free Colab T4): `make sft`, then [training/extractor](training/extractor).
 
@@ -188,7 +212,11 @@ Extractor fine-tuning (free Colab T4): `make sft`, then [training/extractor](tra
 | `POST /v1/score` | Cheap path: P(breach) only |
 | `POST /v1/extract` | Notice text → structured fields |
 | `POST /v1/feedback` | Coordinator correction/approval → label store (feeds M7) |
-| `GET /version` | Model versions (used for shadow comparison in M5) |
+| `GET /version` | Model versions |
+
+Through the gateway (`:8088` locally, APIM `/resolver` in Azure) every call needs
+`Ocp-Apim-Subscription-Key`; responses carry `x-request-id`, `x-ratelimit-remaining`,
+`x-quota-remaining`, `x-llm-tokens` and `x-tokens-remaining`.
 
 ## Layout
 ```
@@ -198,11 +226,13 @@ src/resolver/
   data/       shared feature builder, SFT dataset builder
   models/     breach model + calibration, metrics (ECE), MLflow registry, training CLI
   agent/      route optimizer, contract terms, BM25 retriever, knowledge base, explainer, router
-  serving/    FastAPI app, queue worker, service factory
+  serving/    FastAPI app, per-team token metering, queue worker, service factory
+  gateway/    APIM stand-in: keys, rate limit, quota, shadow mirroring, showback report
+  monitoring/ drift signals, policy, simulation   retrain/  breach + extractor retraining, gates
   adapters/   blob (local | Azure/Azurite), queue (memory | Service Bus) - MI-ready
 training/extractor/   Colab QLoRA script -> GGUF
 docs/adr/             architecture decisions
-infra/                emulator config; terraform (M4)
+infra/                emulator config; gateway policy (M5); terraform (M4, APIM in M5)
 ```
 
 ## Roadmap
@@ -211,11 +241,11 @@ infra/                emulator config; terraform (M4)
 - [x] **M2** calibrated breach model + MLflow registry; extractor eval harness; Colab QLoRA script
 - [x] **M3** API, worker, route optimizer, retrieval, explainer, inference logging
 - [x] **M4** Terraform (validate, tflint, Checkov 78/0) applied in Azure window 1: VNet, ACA env, private endpoints, Key Vault, managed identities, AML, GitHub OIDC - verified and destroyed - [runbook](infra/terraform/README.md), [ADR-004](docs/adr/0004-network-isolation-on-a-free-trial.md)
-- [ ] **M5** APIM: rate limits, token quotas, shadow mirroring, per-team cost tracking
+- [x] **M5** gateway: per-team rate limits + call quotas, LLM token budgets, shadow mirroring, showback - local gateway ≡ APIM Consumption policies in Terraform ([ADR-007](docs/adr/0007-gateway-apim-consumption.md))
 - [x] **M2.1** SLM fine-tuned + evaluated through the serving path; shadow-rules disagreement signal
 - [x] **M6** drift monitoring: label-free signals + sliced calibration on matured labels → `ok / investigate / collect_labels / retrain` ([ADR-005](docs/adr/0005-drift-monitoring-and-retrain-trigger.md))
 - [x] **M7** retraining: label-time split, bootstrap-significant gate, shadow guard, MLflow promote/rollback; extractor SFT v2 → v3 with abstention, behind a per-class extractor gate ([ADR-006](docs/adr/0006-retraining-two-levers.md))
-- [ ] **M8** full Azure demo, recordings, cost report *(Azure window 2)*
+- [ ] **M8** full Azure demo (APIM + shadow + SLM), recordings, cost report *(Azure window 2)*
 
 ## Honest limitations
 - Data is **simulated** (no public carrier-notice stream exists). Drift is injected by the
@@ -225,4 +255,6 @@ infra/                emulator config; terraform (M4)
 - The fresh baseline suite and the v3 long-tail examples come from the same simulator templates,
   so 99.8% means "every known phrasing, any values" - real notices would bring phrasings no
   template has. One training run per model: run-to-run variance is not measured.
+- Token budgets are counted in-process (correct at one replica, which is this project's max);
+  the showback $/token rate is a placeholder until M8 measures it.
 - Carriers, contracts and the customs bulletin are fictional.

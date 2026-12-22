@@ -26,3 +26,18 @@ output "github_oidc" {
     AZURE_SUBSCRIPTION_ID = var.subscription_id
   }
 }
+
+# --- M5 -------------------------------------------------------------------------------------------
+output "apim_gateway_url" {
+  value = var.enable_apim ? "${azurerm_api_management.main[0].gateway_url}/resolver" : null
+}
+
+output "shadow_url" {
+  value = local.shadow_url != "" ? local.shadow_url : null
+}
+
+# terraform output -json apim_subscription_keys | jq   (sensitive: never printed by plan/apply)
+output "apim_subscription_keys" {
+  value     = var.enable_apim ? { for k, s in azurerm_api_management_subscription.team : k => s.primary_key } : null
+  sensitive = true
+}

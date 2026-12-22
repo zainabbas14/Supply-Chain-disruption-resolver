@@ -54,21 +54,27 @@ def replay(args: argparse.Namespace) -> None:
 
         queue = get_queue()
     ok = fail = 0
-    with httpx.Client(base_url=args.api, timeout=30) as client:
+    statuses: dict[int, int] = {}
+    headers = {"Ocp-Apim-Subscription-Key": args.key} if getattr(args, "key", None) else {}
+    with httpx.Client(base_url=args.api, timeout=60, headers=headers) as client:
         for row in df.to_dict("records"):
             body = to_triage_request(row)
             try:
                 if queue is not None:
                     queue.send(args.queue, body)
                 else:
-                    client.post("/v1/triage", json=body).raise_for_status()
+                    r = client.post("/v1/triage", json=body)
+                    statuses[r.status_code] = statuses.get(r.status_code, 0) + 1
+                    if r.status_code in (403, 429):  # gateway said no: expected, not a failure
+                        continue
+                    r.raise_for_status()
                 ok += 1
             except Exception as e:  # noqa: BLE001 - demo driver, keep going
                 fail += 1
                 print(f"failed {row['notice_id']}: {e}")
             if args.sleep:
                 time.sleep(args.sleep)
-    print(f"replayed ok={ok} failed={fail}")
+    print(f"replayed ok={ok} failed={fail}" + (f" statuses={statuses}" if statuses else ""))
 
 
 def to_triage_request(row: dict) -> dict:
@@ -106,6 +112,7 @@ def main(argv: list[str] | None = None) -> None:
     r.add_argument("--queue", default=None, help="send to this queue instead of the API")
     r.add_argument("--limit", type=int, default=0)
     r.add_argument("--sleep", type=float, default=0.0)
+    r.add_argument("--key", default=None, help="gateway subscription key (M5)")
     r.set_defaults(fn=replay)
     args = p.parse_args(argv)
     args.fn(args)

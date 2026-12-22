@@ -132,7 +132,8 @@ class TriageService:
             "latency_ms": round(latency_ms, 2),
         }
         try:  # logging must never fail a triage - but it must not fail silently either
-            self.blob.append_line(f"inference/dt={now:%Y-%m-%d}/{_WORKER_ID}.jsonl",
+            prefix = self.s.inference_log_prefix
+            self.blob.append_line(f"{prefix}/dt={now:%Y-%m-%d}/{_WORKER_ID}.jsonl",
                                   json.dumps(record, default=str))
         except Exception:  # noqa: BLE001
             log.warning("inference log write failed for %s", res.request_id, exc_info=True)

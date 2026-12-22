@@ -33,6 +33,12 @@ class Settings(BaseSettings):
     llm_model: str = "extractor"
     llm_timeout_s: float = 20.0
 
+    # gateway (M5): the API trusts x-team / x-team-token-budget only from the gateway, proven by
+    # a shared secret header (APIM named value backed by Key Vault in Azure). Empty = no check.
+    gateway_secret: str = ""
+    # shadow revisions log to their own prefix so they never pollute the production dataset
+    inference_log_prefix: str = "inference"
+
     # routing
     high_risk_threshold: float = 0.6
     medium_risk_threshold: float = 0.3

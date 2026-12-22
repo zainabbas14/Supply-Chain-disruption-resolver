@@ -27,7 +27,7 @@ rules).
 **Not private yet, on purpose**
 | Component | Window 1 | Why | Path to private |
 |---|---|---|---|
-| API ingress | public HTTPS URL | demo access; APIM not provisioned yet | `aca_internal = true` + APIM Developer in VNet (Window 2) |
+| API ingress | public HTTPS URL | demo access; APIM not provisioned yet | ~~`aca_internal = true` + APIM Developer in VNet~~ superseded by ADR-007: APIM Consumption + gateway secret ($0; Developer bills hourly) |
 | AML workspace + its storage/KV | public, Entra ID only | managed VNet with outbound rules needs a paid managed firewall | workspace private endpoint when budget allows |
 | Container registry | **public GHCR** instead of ACR | ACR private endpoints require Premium; Basic ACR still costs per day | ACR Premium |
 | Service Bus (Window 2) | Standard, `local_auth_enabled = false` | private endpoints require Premium | Service Bus Premium |

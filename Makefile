@@ -6,6 +6,7 @@ export DO_NOT_TRACK := true
 DRIFT := port_strike:NLRTM,new_customs_code,carrier_format_change
 
 .PHONY: help install lint test data sft train eval-extractor serve up up-bus up-slm down smoke clean monitor-sim retrain-sim sft-v2 sft-v3 baseline-fresh \
+	gateway-sim up-gateway gateway-demo gateway-report \
 	tf-init tf-check tf-plan tf-apply tf-destroy tf-verify upload-model
 
 help:  ## list targets
@@ -64,8 +65,21 @@ up-bus:  ## compose: + Service Bus emulator + worker
 up-slm:  ## compose: + llama.cpp serving models/extractor.gguf
 	docker compose --profile slm up -d
 
+up-gateway:  ## compose: + gateway :8088 + shadow revision (needs models/extractor{,-shadow}.gguf)
+	RESOLVER_EXTRACTOR_BACKEND=llm docker compose --profile slm --profile gateway up -d --build
+
+gateway-sim:  ## M5 offline demo: 3 teams through the gateway, rate limit / quota / budget / shadow
+	resolver-gateway simulate --out reports/gateway_sim
+
+gateway-demo:  ## M5 live: replay drift notices through the running gateway as two teams
+	resolver-sim replay --data data/raw/drift --limit 150 --api http://localhost:8088 --key dev-key-ops-emea
+	resolver-sim replay --data data/raw/drift --limit 150 --api http://localhost:8088 --key dev-key-analytics
+
+gateway-report:  ## M5: per-team showback + shadow vs primary (reads the compose blob store)
+	docker compose exec gateway resolver-gateway report --policy /policy/policy.toml
+
 down:  ## stop everything
-	docker compose --profile bus --profile slm --profile mlops down
+	docker compose --profile bus --profile slm --profile mlops --profile gateway down
 
 smoke:  ## end-to-end: data -> train -> replay 200 drift notices through the API
 	$(MAKE) data train

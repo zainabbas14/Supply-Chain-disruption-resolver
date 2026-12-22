@@ -3,9 +3,13 @@
 #   docker compose --profile mlops up -d      -> + MLflow UI over ./mlflow.db
 #   docker compose --profile bus up -d        -> + Service Bus emulator (+ its SQL dependency) + worker
 #   docker compose --profile slm up -d        -> + llama.cpp server for the fine-tuned extractor GGUF
+#   docker compose --profile slm --profile gateway up -d
+#                                             -> + gateway :8088 (APIM stand-in) + shadow revision
+#                                                (api-shadow + llama-shadow on models/extractor-shadow.gguf)
 #
 # Azure mapping (M4): azurite -> Storage Account (private endpoint), servicebus -> Service Bus,
 # api/worker -> Container Apps, llama -> Container App running the same llama.cpp image.
+# M5: gateway -> API Management (Consumption), api-shadow -> a labelled shadow revision.
 name: disruption-resolver
 
 x-app-env: &app-env
@@ -16,6 +20,8 @@ x-app-env: &app-env
   RESOLVER_BREACH_MODEL_URI: /app/artifacts/breach_model/bundle.joblib
   RESOLVER_EXTRACTOR_BACKEND: ${RESOLVER_EXTRACTOR_BACKEND:-rules}
   RESOLVER_LLM_BASE_URL: http://llama:8080/v1
+  # empty = API accepts direct calls (make smoke); set it to force traffic through the gateway
+  RESOLVER_GATEWAY_SECRET: ${RESOLVER_GATEWAY_SECRET:-}
 
 services:
   azurite:
@@ -88,6 +94,44 @@ services:
               "-c", "2048", "--alias", "extractor", "-t", "4"]
     volumes: ["./models:/models:ro"]
     ports: ["8081:8080"]
+
+  # --- M5: gateway (APIM stand-in) + shadow revision for mirrored traffic ---
+  gateway:
+    profiles: [gateway]
+    build: .
+    command: ["resolver-gateway", "serve", "--policy", "/policy/policy.toml"]
+    environment:
+      <<: *app-env
+      PRIMARY_URL: http://api:8000
+      SHADOW_URL: http://api-shadow:8000
+      # dev-only keys; Azure: APIM subscriptions (keys never in git)
+      GW_KEY_OPS_EMEA: ${GW_KEY_OPS_EMEA:-dev-key-ops-emea}
+      GW_KEY_OPS_APAC: ${GW_KEY_OPS_APAC:-dev-key-ops-apac}
+      GW_KEY_ANALYTICS: ${GW_KEY_ANALYTICS:-dev-key-analytics}
+    volumes: ["./infra/gateway:/policy:ro"]
+    ports: ["8088:8088"]
+    depends_on: [api, azurite]
+
+  api-shadow:
+    profiles: [gateway]
+    build: .
+    environment:
+      <<: *app-env
+      RESOLVER_QUEUE_BACKEND: memory
+      RESOLVER_EXTRACTOR_BACKEND: llm
+      RESOLVER_LLM_BASE_URL: http://llama-shadow:8080/v1
+      RESOLVER_LLM_MODEL: extractor-shadow
+      RESOLVER_INFERENCE_LOG_PREFIX: shadow   # never pollutes the production inference log
+    volumes: ["./artifacts:/app/artifacts:ro"]
+    depends_on: [azurite, llama-shadow]
+
+  llama-shadow:
+    profiles: [gateway]
+    image: ghcr.io/ggml-org/llama.cpp:server
+    command: ["-m", "/models/extractor-shadow.gguf", "--host", "0.0.0.0", "--port", "8080",
+              "-c", "2048", "--alias", "extractor-shadow", "-t", "4"]
+    volumes: ["./models:/models:ro"]
+    ports: ["8082:8080"]
 
 volumes:
   azurite-data:

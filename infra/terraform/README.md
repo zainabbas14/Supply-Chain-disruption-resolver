@@ -1,4 +1,4 @@
-# Terraform (M4) - Azure Window 1 runbook
+# Terraform (M4, APIM in M5) - Azure runbook
 
 Sized for an Azure **free trial** in **Central India** (4 vCPUs/region, no quota increases).
 Read [ADR-001](../../docs/adr/0001-local-first-two-azure-windows.md),
@@ -63,6 +63,20 @@ az containerapp exec -g rg-dr-w1 -n ca-dr-api-w1 --command \
 # expect 10.40.2.x (private endpoint) and 40 (secret length - never print the value)
 az storage account show -n $SA --query "{keys:allowSharedKeyAccess, default:networkRuleSet.defaultAction}"
 ```
+
+### Window 2 additions (M5 gateway, ADR-007)
+In `terraform.tfvars`: `enable_apim = true` and `enable_shadow = true` (APIM Consumption in
+`apim_location`, South India by default; first 1M calls/month free). Then:
+```bash
+GW=$(terraform -chdir=infra/terraform output -raw apim_gateway_url)
+KEY=$(terraform -chdir=infra/terraform output -json apim_subscription_keys | jq -r '."ops-emea"')
+curl -s -o /dev/null -w "%{http_code}\n" -X POST $(terraform -chdir=infra/terraform output -raw api_url)/v1/triage  # 401: API refuses non-gateway calls
+curl -s -o /dev/null -w "%{http_code}\n" -X POST $GW/v1/triage   # 401: no subscription key
+resolver-sim replay --data data/raw/drift --api $GW --key $KEY --limit 100   # served via APIM
+# burst past ops-apac's 20/min -> 429s; analytics past 30k tokens/day -> 403s (with the SLM on)
+```
+APIM shows calls per product under Analytics. Token showback comes from the API's own log
+(`usage/` in the private storage account): `resolver-gateway report --source api`.
 
 ### End of EVERY session
 ```bash

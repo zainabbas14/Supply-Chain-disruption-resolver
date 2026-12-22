@@ -36,8 +36,18 @@ resource "azurerm_container_app" "api" {
     identity            = azurerm_user_assigned_identity.app.id
   }
 
+  # M5: with APIM, the API only answers requests carrying the gateway secret (ADR-007).
+  dynamic "secret" {
+    for_each = var.enable_apim ? [1] : []
+    content {
+      name                = "gateway-secret"
+      key_vault_secret_id = azurerm_key_vault_secret.gateway_secret[0].versionless_id
+      identity            = azurerm_user_assigned_identity.app.id
+    }
+  }
+
   ingress {
-    external_enabled = true # reachable from the internet in Window 1; VNet-only when aca_internal=true
+    external_enabled = true # public: APIM Consumption has no VNet path; guarded by the gateway secret
     target_port      = 8000
     transport        = "auto"
 
@@ -85,6 +95,13 @@ resource "azurerm_container_app" "api" {
       env {
         name        = "CARRIER_API_TOKEN"
         secret_name = "carrier-api-token"
+      }
+      dynamic "env" {
+        for_each = var.enable_apim ? [1] : []
+        content {
+          name        = "RESOLVER_GATEWAY_SECRET"
+          secret_name = "gateway-secret"
+        }
       }
 
       liveness_probe {

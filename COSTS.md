@@ -15,7 +15,8 @@ training and Hugging Face hosting are free.
    runs overnight.
 5. Banned SKUs: any GPU VM, Azure Firewall, NAT Gateway, Application Gateway, APIM Premium /
    Standard v2, AI Search above Basic, reservations or savings plans.
-6. APIM (Developer tier) is provisioned only in Window 2. It bills hourly and is slow to create.
+6. APIM is **Consumption** tier only (ADR-007): billed per call, first 1M calls/month free, so $0
+   here. Developer/Basic/v2 bill per hour and are not used. Provisioned only in Window 2.
 7. Container Apps on the Consumption plan with `minReplicas=0` and KEDA queue scaling.
 8. No ACR: images come from public GHCR (free). Log Analytics capped at 0.5 GB/day.
 9. AML compute cluster only when a job is about to run (`enable_aml_compute = true`), min 0 nodes.
@@ -33,7 +34,8 @@ training and Hugging Face hosting are free.
 | AML workspace | – | free; pays for its storage/KV/ACR/compute | TBD | 1, 2 |
 | AML compute cluster | CPU, min nodes 0 | per node-hour | TBD | 2 |
 | AI Search | Free (no private endpoint) or Basic | per hour | TBD | 2 |
-| APIM | Developer | per hour | TBD | 2 |
+| APIM | Consumption | per call (first 1M/month free) | $0 | 2 |
+| Shadow Container App | Consumption, min 0 | vCPU-s / GiB-s (free grant 180k vCPU-s/month) | ~$0 | 2 |
 
 ## Actual spend log
 | Date | Session | Resources | Duration | Cost (Cost Mgmt) | Credit left | Destroyed? |

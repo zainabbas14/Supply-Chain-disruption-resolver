@@ -1,0 +1,59 @@
+<!-- API scope. Order matters: client copies of the gateway-owned headers are removed BEFORE
+     <base/> runs the product (team) policy that sets them, so a caller cannot pick its team,
+     budget, shadow flag or secret. Mirrors resolver/gateway/app.py. -->
+<policies>
+  <inbound>
+    <set-header name="x-team" exists-action="delete" />
+    <set-header name="x-team-token-budget" exists-action="delete" />
+    <set-header name="x-shadow" exists-action="delete" />
+    <set-header name="x-gateway-secret" exists-action="delete" />
+    <base />
+    <set-variable name="requestId" value="@(context.Request.Headers.GetValueOrDefault("x-request-id", context.RequestId.ToString()))" />
+    <set-header name="x-request-id" exists-action="override">
+      <value>@((string)context.Variables["requestId"])</value>
+    </set-header>
+    <set-header name="x-gateway-secret" exists-action="override">
+      <value>{{gateway-secret}}</value>
+    </set-header>
+    <set-variable name="requestBody" value="@(context.Request.Body == null ? "" : context.Request.Body.As<string>(preserveContent: true))" />
+  </inbound>
+  <backend>
+    <base />
+  </backend>
+  <outbound>
+    <base />
+    <set-header name="x-request-id" exists-action="override">
+      <value>@((string)context.Variables["requestId"])</value>
+    </set-header>
+%{ if shadow_url != "" ~}
+    <!-- shadow: a sample of the POSTs production served (2xx), fire-and-forget -->
+    <choose>
+      <when condition="@(context.Response.StatusCode / 100 == 2 && context.Request.Method == "POST" && (context.Operation.Id == "triage" || context.Operation.Id == "extract") && new Random().Next(100) < ${sample_pct})">
+        <send-one-way-request mode="new">
+          <set-url>@("${shadow_url}" + context.Operation.UrlTemplate)</set-url>
+          <set-method>POST</set-method>
+          <set-header name="Content-Type" exists-action="override">
+            <value>application/json</value>
+          </set-header>
+          <set-header name="x-shadow" exists-action="override">
+            <value>1</value>
+          </set-header>
+          <set-header name="x-team" exists-action="override">
+            <value>@(context.Product.Id)</value>
+          </set-header>
+          <set-header name="x-request-id" exists-action="override">
+            <value>@((string)context.Variables["requestId"])</value>
+          </set-header>
+          <set-header name="x-gateway-secret" exists-action="override">
+            <value>{{gateway-secret}}</value>
+          </set-header>
+          <set-body>@((string)context.Variables["requestBody"])</set-body>
+        </send-one-way-request>
+      </when>
+    </choose>
+%{ endif ~}
+  </outbound>
+  <on-error>
+    <base />
+  </on-error>
+</policies>

@@ -52,7 +52,7 @@ variable "api_image" {
 }
 
 variable "aca_internal" {
-  description = "Internal-only Container Apps environment. false in Window 1 (public demo URL, private backends); true in Window 2 behind APIM."
+  description = "Internal-only Container Apps environment. Keep false with APIM Consumption: it has no VNet integration, so the API stays public and instead rejects calls without the gateway secret (ADR-007)."
   type        = bool
   default     = false
 }
@@ -79,4 +79,49 @@ variable "aml_compute_vm_size" {
   description = "2 vCPU so a single node stays inside the 4 vCPU regional quota."
   type        = string
   default     = "Standard_DS2_v2"
+}
+
+# --- M5: API Management (Consumption) in front of the API, plus a shadow revision -----------------
+variable "enable_apim" {
+  description = "Create API Management (Consumption: first 1M calls/month free) with one product + subscription per team, and require the gateway secret at the API."
+  type        = bool
+  default     = false
+}
+
+variable "apim_location" {
+  description = "APIM Consumption is not offered in every region; South India has had it since 2019. Cross-region hop to the Central India API is ~10 ms."
+  type        = string
+  default     = "southindia"
+}
+
+variable "enable_shadow" {
+  description = "Second Container App (scale to zero) that receives a sampled copy of served traffic from APIM and logs to shadow/. Needs enable_apim."
+  type        = bool
+  default     = false
+}
+
+variable "shadow_image" {
+  description = "Image for the shadow revision. Empty = same as api_image."
+  type        = string
+  default     = ""
+}
+
+variable "shadow_extractor_backend" {
+  description = "Extractor backend for the shadow revision (rules | llm)."
+  type        = string
+  default     = "rules"
+  validation {
+    condition     = contains(["rules", "llm"], var.shadow_extractor_backend)
+    error_message = "shadow_extractor_backend must be rules or llm."
+  }
+}
+
+variable "shadow_sample_pct" {
+  description = "Percent of served POST /v1/triage and /v1/extract calls mirrored to the shadow (local gateway: shadow.sample)."
+  type        = number
+  default     = 25
+  validation {
+    condition     = var.shadow_sample_pct >= 0 && var.shadow_sample_pct <= 100
+    error_message = "shadow_sample_pct must be between 0 and 100."
+  }
 }
