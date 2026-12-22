@@ -4,6 +4,8 @@
   resolver-retrain run --as-of 2026-12-15 --force --register --promote
   resolver-retrain sft-v2 --as-of 2026-11-13 --budget 300
   resolver-retrain status | rollback
+  resolver-retrain extractor-eval --name v3      # score the *served* SLM on the gate suites
+  resolver-retrain extractor-gate --champion v1 --challenger v3
 """
 
 from __future__ import annotations
@@ -95,8 +97,43 @@ def cmd_sft_v2(args):
     decisions = load_decisions(store)
     gt = pd.concat([pd.read_parquet(f"{d}/notices.parquet") for d in (args.baseline, args.drift)])
     meta = build(decisions, gt, args.v1, args.out, args.as_of, budget=args.budget,
-                 n_abstain=args.abstain)
+                 n_abstain=args.abstain, longtail_per_class=args.longtail)
     print(json.dumps(meta, indent=2, default=str))
+
+
+def cmd_extractor_eval(args):
+    from resolver.config import Settings
+    from resolver.extract.base import get_extractor
+    from resolver.retrain import extractor_gate as G
+
+    held = pd.read_parquet(f"{args.heldout}/notices.parquet")
+    base = G.fresh_baseline(pd.read_parquet(f"{args.fresh}/notices.parquet"), args.per_class)
+    ex = get_extractor(Settings(extractor_backend=args.backend, llm_base_url=args.llm_base_url))
+    preds = G.run_suites(ex, held, base)
+    G.save(preds, Path(args.dir) / args.name)
+    print(json.dumps(G.summary(preds), indent=2))
+
+
+def cmd_extractor_gate(args):
+    from resolver.retrain import extractor_gate as G
+
+    res = G.evaluate(G.load(Path(args.dir) / args.champion),
+                     G.load(Path(args.dir) / args.challenger))
+    out = Path(args.dir) / f"gate_{args.champion}_vs_{args.challenger}.json"
+    out.write_text(json.dumps(res.to_dict(), indent=2, default=str))
+    print(pd.DataFrame(res.checks).to_markdown(index=False))
+    print(f"\n{args.challenger}: {'PROMOTE' if res.promote else 'REJECT'} (vs {args.champion})")
+    if args.mlflow:
+        import mlflow
+
+        mlflow.set_experiment("extractor-gate")
+        with mlflow.start_run(run_name=f"{args.challenger}_vs_{args.champion}"):
+            mlflow.set_tags({"champion": args.champion, "challenger": args.challenger,
+                             "decision": "promote" if res.promote else "reject"})
+            for side, m in (("champion", res.champion), ("challenger", res.challenger)):
+                mlflow.log_metrics({f"{side}.{k}": v for k, v in m.items()
+                                    if isinstance(v, float)})
+            mlflow.log_artifact(str(out))
 
 
 def cmd_status(args):
@@ -154,7 +191,26 @@ def main(argv=None):
     v.add_argument("--abstain", type=int, default=200)
     v.add_argument("--v1", default="data/sft/v1")
     v.add_argument("--out", default="data/sft/v2")
+    v.add_argument("--longtail", type=int, default=0,
+                   help="v3: fresh examples per class, spread over every long-tail template")
     v.set_defaults(fn=cmd_sft_v2)
+
+    xe = sub.add_parser("extractor-eval")
+    xe.add_argument("--name", required=True, help="label for the served model, e.g. v1/v2/v3")
+    xe.add_argument("--backend", choices=["rules", "llm"], default="llm")
+    xe.add_argument("--llm-base-url", default="http://localhost:8081/v1")
+    xe.add_argument("--heldout", default="data/sft/v2/heldout")
+    xe.add_argument("--fresh", default="data/raw/baseline_fresh")
+    xe.add_argument("--per-class", type=int, default=80)
+    xe.add_argument("--dir", default="reports/extractor")
+    xe.set_defaults(fn=cmd_extractor_eval)
+
+    xg = sub.add_parser("extractor-gate")
+    xg.add_argument("--champion", required=True)
+    xg.add_argument("--challenger", required=True)
+    xg.add_argument("--dir", default="reports/extractor")
+    xg.add_argument("--mlflow", action="store_true")
+    xg.set_defaults(fn=cmd_extractor_gate)
 
     sub.add_parser("status").set_defaults(fn=cmd_status)
     pr = sub.add_parser("promote")

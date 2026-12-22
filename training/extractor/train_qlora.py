@@ -16,11 +16,20 @@
 # in CI (no GPU) - pin the versions that work for you in the first cell.
 
 # %%
-# !pip install -q unsloth
-# FIRST check you actually got a GPU - "T4 GPU" selected in the menu is not enough; if Colab had
+# !pip install -q unsloth     # FIRST, before anything imports torch (else: Runtime > Restart)
+# Then check you actually got a GPU - "T4 GPU" selected in the menu is not enough; if Colab had
 # none free it silently connects a CPU runtime (Unsloth then routes through unsloth_zoo/cpu):
 # import torch; assert torch.cuda.is_available(), "No GPU: Runtime > Disconnect and delete runtime"
-# from google.colab import files; files.upload()   # train.jsonl, val.jsonl
+#
+# Mount Drive BEFORE creating anything under /content/drive - otherwise makedirs creates a plain
+# local folder there, mount() then fails ("Mountpoint must not already contain files") and
+# everything "saved to Drive" vanishes with the runtime. `ls` must show your older folders:
+# !rm -rf /content/drive
+# from google.colab import drive; drive.mount("/content/drive")
+# OUT = "/content/drive/MyDrive/disruption-resolver/v3"      # v1: .../disruption-resolver
+# !mkdir -p {OUT} && ls /content/drive/MyDrive/disruption-resolver
+# Upload train.jsonl + val.jsonl once, keep copies in Drive, and copy them back after a reset:
+# !cp {OUT}/train.jsonl {OUT}/val.jsonl .
 
 # %%
 import contextlib
@@ -29,6 +38,10 @@ import json
 BASE_MODEL = "unsloth/Qwen2.5-1.5B-Instruct"
 MAX_SEQ = 1024
 HP = dict(r=16, lora_alpha=16, epochs=2, lr=2e-4, batch=8, grad_accum=2, seed=3407)
+# Unsloth >= 2026.12 packs ~3 short examples per row by default. v1 was trained packed (548
+# steps); v2 and v3 unpacked (560+ steps). Keep v2 -> v3 identical apart from the data.
+PACKING = False
+OUT = globals().get("OUT", ".")  # set in the first cell to a mounted Drive folder
 
 from unsloth import FastLanguageModel  # noqa: E402  (import order matters for Unsloth patches)
 
@@ -61,7 +74,11 @@ def to_text(batch):
 ds = ds.map(to_text, batched=True, remove_columns=ds["train"].column_names)
 
 # %%
+import glob  # noqa: E402
+
 from trl import SFTConfig, SFTTrainer  # noqa: E402
+
+CKPT = f"{OUT}/checkpoints"  # on Drive: a disconnect costs <= 100 steps, not the whole run
 
 trainer = SFTTrainer(
     model=model,
@@ -82,8 +99,12 @@ trainer = SFTTrainer(
         eval_steps=100,
         optim="adamw_8bit",
         fp16=True,  # T4 has no bf16
+        packing=PACKING,
+        save_strategy="steps",
+        save_steps=100,
+        save_total_limit=2,
         seed=HP["seed"],
-        output_dir="outputs",
+        output_dir=CKPT,
         report_to="none",
     ),
 )
@@ -93,7 +114,9 @@ trainer = train_on_responses_only(
     instruction_part="<|im_start|>user\n",
     response_part="<|im_start|>assistant\n",
 )
-stats = trainer.train()
+resume = bool(glob.glob(f"{CKPT}/checkpoint-*"))  # rerun all cells after a disconnect
+print("RESUMING from checkpoint" if resume else "FRESH start")
+stats = trainer.train(resume_from_checkpoint=resume)
 
 # %% quick sanity: JSON validity on a few validation rows (full eval happens on the GGUF)
 FastLanguageModel.for_inference(model)
@@ -110,17 +133,28 @@ for row in val:
 print(f"exact-match on 50 val rows: {ok}/50")
 
 # %% save adapter + GGUF, and the training metadata that M7 registers alongside the model
-model.save_pretrained("extractor-lora")
-tokenizer.save_pretrained("extractor-lora")
-model.save_pretrained_gguf("extractor-gguf", tokenizer, quantization_method="q4_k_m")
-with open("extractor-gguf/train_meta.json", "w") as f:
+# The GGUF export needs ~8 GB of scratch (16-bit merge + f16 GGUF + quant): a free 15 GB Drive
+# runs out. Convert on Colab's local disk (~100 GB) and copy only the ~940 MB quant to Drive.
+import os  # noqa: E402
+import shutil  # noqa: E402
+
+model.save_pretrained(f"{OUT}/extractor-lora")  # ~75 MB backup first
+tokenizer.save_pretrained(f"{OUT}/extractor-lora")
+model.save_pretrained_gguf("/content/extractor-gguf", tokenizer, quantization_method="q4_k_m")
+gguf = glob.glob("/content/extractor-gguf_gguf/*Q4_K_M*.gguf")[0]
+os.makedirs(f"{OUT}/extractor-gguf_gguf", exist_ok=True)
+shutil.copy(gguf, f"{OUT}/extractor-gguf_gguf/")
+evals = [round(h["eval_loss"], 4) for h in trainer.state.log_history if "eval_loss" in h]
+with open(f"{OUT}/train_meta.json", "w") as f:
     json.dump(
-        {"base_model": BASE_MODEL, "hp": HP, "train_rows": len(ds["train"]),
-         "train_loss": stats.training_loss, "val_exact_match_50": ok / 50},
+        {"base_model": BASE_MODEL, "hp": HP, "packing": PACKING, "train_rows": len(ds["train"]),
+         "train_loss": stats.training_loss, "eval_losses": evals,
+         "val_exact_match_50": ok / 50},
         f, indent=2,
     )
-# NOTE: Unsloth writes the quantized file to "extractor-gguf_gguf/<base>.Q4_K_M.gguf" (~940 MB);
-# "extractor-gguf/" holds the 16-bit merge (~3 GB) and can be deleted.
+shutil.rmtree(CKPT, ignore_errors=True)
+# The download from Drive has the same file name for every version: rename the old one first
+# and check `md5sum` differs from the model you are replacing.
 # Optional: push to your HF account (free) so Container Apps can pull it in M4:
 # model.push_to_hub_gguf("Zain9989/disruption-extractor-gguf", tokenizer,
 #                        quantization_method="q4_k_m", token="hf_...")

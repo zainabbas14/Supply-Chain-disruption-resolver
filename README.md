@@ -127,6 +127,15 @@ The fast lever is the extractor: coordinators review suspect notices → SFT v2 
 abstention examples) → a correctly read `LABOR_STRIKE` triggers the deterministic strike
 playbook immediately.
 
+**SLM v2 (measured, Colab T4):** on 75 held-out drift notices neither model trained on, reason
+accuracy went 77% → **93%**; on 50 unreadable notices it answers `UNKNOWN` 100% of the time
+(v1: never), and 9 of 10 hand-written junk messages unlike anything in training. **It was still
+not promoted:** on ordinary traffic it read ROLLOVER as PORT_CONGESTION on two long-tail phrasings
+v1 handled - a class losing recall that the 93% hid. That became a written extractor gate (drift
+gain, abstention, fresh-baseline accuracy, **per-class recall**, parse rate), judged on a baseline
+suite from an unseen simulator seed; v3 adds class-balanced long-tail examples
+([ADR-006 addendum](docs/adr/0006-retraining-two-levers.md)).
+
 Bugs the simulation exposed in my first version, each fixed and tested: a "lower Brier wins" gate
 that flip-flopped on noise (→ paired bootstrap), holdouts split by notice arrival instead of label
 arrival (→ empty holdouts), and a global time split that put every production row into the
@@ -207,6 +216,5 @@ infra/                emulator config; terraform (M4)
 - Data is **simulated** (no public carrier-notice stream exists). Drift is injected by the
   simulator; the README states effect sizes from that simulator, not from production.
 - The SLM is trained on Colab, not in CI (no GPU); CI tests the LLM client against a mocked
-  OpenAI-compatible endpoint. Its training data has no `UNKNOWN` examples, so it cannot abstain
-  yet - adding abstention examples is on the M7 backlog.
+  OpenAI-compatible endpoint. Coordinator review is simulated with simulator ground truth.
 - Carriers, contracts and the customs bulletin are fictional.

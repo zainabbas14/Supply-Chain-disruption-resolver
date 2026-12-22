@@ -5,7 +5,7 @@ export MLFLOW_DISABLE_TELEMETRY := true
 export DO_NOT_TRACK := true
 DRIFT := port_strike:NLRTM,new_customs_code,carrier_format_change
 
-.PHONY: help install lint test data sft train eval-extractor serve up up-bus up-slm down smoke clean monitor-sim retrain-sim sft-v2 \
+.PHONY: help install lint test data sft train eval-extractor serve up up-bus up-slm down smoke clean monitor-sim retrain-sim sft-v2 sft-v3 baseline-fresh \
 	tf-init tf-check tf-plan tf-apply tf-destroy tf-verify upload-model
 
 help:  ## list targets
@@ -45,6 +45,12 @@ retrain-sim:  ## M7 demo: weekly retrain runs after the first `retrain` signal (
 
 sft-v2:  ## M7 fast lever: reviewed drift notices + abstention examples -> data/sft/v2 for Colab
 	resolver-retrain sft-v2 --as-of 2026-11-13 --budget 300
+
+sft-v3:  ## v2 + class-balanced long-tail augmentation (30/class over every long-tail template)
+	resolver-retrain sft-v2 --as-of 2026-11-13 --budget 300 --longtail 30 --out data/sft/v3
+
+baseline-fresh:  ## extractor gate suite: baseline traffic from an unseen seed (never trained on)
+	resolver-sim generate --days 20 --seed 23 --out data/raw/baseline_fresh
 
 serve:  ## run API locally on :8000 (filesystem blob, in-memory queue)
 	uvicorn resolver.serving.app:app --reload --port 8000

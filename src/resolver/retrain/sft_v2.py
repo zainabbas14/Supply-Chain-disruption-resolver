@@ -5,9 +5,11 @@
    production these come from /v1/feedback corrections.
 2. Abstention examples labelled UNKNOWN - out-of-scope or unreadable text - so the SLM can say
    "I don't know" (M2.1 found it never does; that broke the UNKNOWN-rate drift signal).
-3. v2 = v1 train + reviewed (time-split) + abstention. The held-out reviewed notices are written
-   as a notices table so `resolver-train eval-extractor --data <out>/heldout` measures v1 vs v2
-   on drift the model has never seen in training.
+3. Optional (v3): class-balanced long-tail augmentation (`retrain.longtail`) - v2 lost recall
+   on rare baseline phrasings it had seen only ~1% of the time.
+4. v2 = v1 train + reviewed (time-split) + abstention [+ long-tail]. The held-out reviewed
+   notices are written as a notices table, so `resolver-retrain extractor-eval` can compare
+   models on drift none of them has seen in training.
 """
 
 from __future__ import annotations
@@ -59,7 +61,7 @@ def select_for_review(decisions: pd.DataFrame, budget: int, as_of, seed: int = 0
 
 def build(decisions: pd.DataFrame, ground_truth: pd.DataFrame, v1_dir: str | Path,
           out_dir: str | Path, as_of, budget: int = 300, n_abstain: int = 200,
-          test_frac: float = 0.25, seed: int = 0) -> dict:
+          test_frac: float = 0.25, seed: int = 0, longtail_per_class: int = 0) -> dict:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     reviewed = select_for_review(decisions, budget, as_of, seed)
@@ -83,9 +85,14 @@ def build(decisions: pd.DataFrame, ground_truth: pd.DataFrame, v1_dir: str | Pat
                     n += 1
         return n
 
+    extra = []
+    if longtail_per_class:
+        from resolver.retrain.longtail import longtail_examples
+
+        extra = [longtail_examples(longtail_per_class, seed=seed + 1)]
     v1 = Path(v1_dir)
     counts = {
-        "train": write("train", [rev_train, abst.iloc[:a_cut]],
+        "train": write("train", [rev_train, abst.iloc[:a_cut], *extra],
                        (v1 / "train.jsonl").read_text(encoding="utf-8").splitlines(True)),
         "val": write("val", [], (v1 / "val.jsonl").read_text(encoding="utf-8").splitlines(True)),
         "test_drift": write("test_drift", [rev_test, abst.iloc[a_cut:]]),
@@ -97,7 +104,8 @@ def build(decisions: pd.DataFrame, ground_truth: pd.DataFrame, v1_dir: str | Pat
         "as_of": str(pd.Timestamp(as_of)), "review_budget": budget,
         "reviewed": len(rev), "reviewed_by_tag": rev["drift_tag"].value_counts().to_dict(),
         "reviewed_train": len(rev_train), "reviewed_heldout": len(rev_test),
-        "abstain_train": a_cut, "abstain_heldout": len(abst) - a_cut, **counts,
+        "abstain_train": a_cut, "abstain_heldout": len(abst) - a_cut,
+        "longtail_train": int(sum(len(e) for e in extra)), **counts,
         "note": "coordinator review simulated with simulator ground truth",
     }
     (out / "meta.json").write_text(json.dumps(meta, indent=2, default=str))

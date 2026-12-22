@@ -52,6 +52,34 @@ allowed to serve. All results below come from the M6 simulation logs (4,548 deci
 | 13 Nov - 4 Dec (weekly) | held champion | Brier CI includes 0; 2,522 → 759 outcomes still pending |
 | 15 Dec | **promoted** | Brier −0.023, 95% CI [−0.036, −0.011]; UNKNOWN-slice gap +0.155 → +0.104 |
 
+## Addendum (2026-12-22): SLM v2 measured, extractor gate added
+v2 (Colab T4, 4,471 rows) on the 125 held-out notices neither model trained on:
+
+| Slice | n | rules | v1 | v2 |
+|---|---|---|---|---|
+| drift (strike, terse codes, CH7, hard baseline) | 75 | 0% | 77% | **93%** |
+| unreadable / out-of-scope → `UNKNOWN` | 50 | 100% | 0% | **100%** |
+| hand-written junk unlike any training template → `UNKNOWN` | 10 | - | - | 90% |
+
+But on ordinary baseline traffic v2 made 4 errors in 216 where v1 made none, and 7 of its 9
+errors across both sets were one confusion: ROLLOVER read as PORT_CONGESTION, on two long-tail
+phrasings that appear 48 times in v2's training data. 93% hid a class losing recall - the same
+failure aggregate calibration had in M6. Caveat: v1 was trained with Unsloth's sequence packing,
+v2 without, so v1 → v2 changes the training recipe as well as the data.
+
+**Decision: an extractor promotion gate, written before judging the next model**
+(`retrain/extractor_gate.py`, `resolver-retrain extractor-eval | extractor-gate`). All must pass:
+1. held-out drift reason accuracy ≥ champion + 10 pp
+2. ≥ 80% `UNKNOWN` on 20 hand-written junk messages (not from the abstention templates)
+3. accuracy on a **fresh** baseline suite (simulator seed 23, never trained on or inspected,
+   ≤ 80 notices per class) ≥ champion − 1 pp
+4. no class loses more than 5 pp recall on that suite
+5. parse failures ≤ 1% on every suite
+
+v2 fails 3-4 on the diagnostic sample and stays a challenger. v3 = v2's data + 30 fresh examples
+per class spread over *every* long-tail template (`make sft-v3`), trained with v2's recipe so the
+only v2 → v3 difference is the data. The fix is generic, not tuned to the errors seen.
+
 ## Consequences
 + No model is promoted on noise, and every hold or promotion is explained in its report.
 + The fast lever acts within days; the slow lever waits for evidence instead of guessing.
