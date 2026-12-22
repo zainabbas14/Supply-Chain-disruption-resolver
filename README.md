@@ -127,14 +127,19 @@ The fast lever is the extractor: coordinators review suspect notices → SFT v2 
 abstention examples) → a correctly read `LABOR_STRIKE` triggers the deterministic strike
 playbook immediately.
 
-**SLM v2 (measured, Colab T4):** on 75 held-out drift notices neither model trained on, reason
-accuracy went 77% → **93%**; on 50 unreadable notices it answers `UNKNOWN` 100% of the time
-(v1: never), and 9 of 10 hand-written junk messages unlike anything in training. **It was still
-not promoted:** on ordinary traffic it read ROLLOVER as PORT_CONGESTION on two long-tail phrasings
-v1 handled - a class losing recall that the 93% hid. That became a written extractor gate (drift
-gain, abstention, fresh-baseline accuracy, **per-class recall**, parse rate), judged on a baseline
-suite from an unseen simulator seed; v3 adds class-balanced long-tail examples
-([ADR-006 addendum](docs/adr/0006-retraining-two-levers.md)).
+**Extractor retrain (measured, Colab T4), judged by a gate written before the final model:**
+
+| | v1 | v2 (drift + abstention data) | v3 (+ class-balanced long tail) |
+|---|---|---|---|
+| held-out drift accuracy | 77% | 93% | **95%** |
+| `UNKNOWN` on unseen junk | 5% | 85% | **95%** |
+| fresh-baseline accuracy | 99.8% | 98.1% | **99.8%** |
+| ROLLOVER recall | 100% | **89%** | 99% |
+| gate | champion | **rejected** | **promoted** |
+
+v2's 93% hid a class losing recall (ROLLOVER read as PORT_CONGESTION on rare phrasings) - the same
+lesson as M6's sliced calibration, so the gate checks **per-class recall** on a baseline suite
+from an unseen simulator seed ([ADR-006 addendum](docs/adr/0006-retraining-two-levers.md)).
 
 Bugs the simulation exposed in my first version, each fixed and tested: a "lower Brier wins" gate
 that flip-flopped on noise (→ paired bootstrap), holdouts split by notice arrival instead of label
@@ -209,7 +214,7 @@ infra/                emulator config; terraform (M4)
 - [ ] **M5** APIM: rate limits, token quotas, shadow mirroring, per-team cost tracking
 - [x] **M2.1** SLM fine-tuned + evaluated through the serving path; shadow-rules disagreement signal
 - [x] **M6** drift monitoring: label-free signals + sliced calibration on matured labels → `ok / investigate / collect_labels / retrain` ([ADR-005](docs/adr/0005-drift-monitoring-and-retrain-trigger.md))
-- [x] **M7** retraining: label-time split, bootstrap-significant gate, shadow guard, MLflow promote/rollback; extractor SFT v2 with abstention ([ADR-006](docs/adr/0006-retraining-two-levers.md))
+- [x] **M7** retraining: label-time split, bootstrap-significant gate, shadow guard, MLflow promote/rollback; extractor SFT v2 → v3 with abstention, behind a per-class extractor gate ([ADR-006](docs/adr/0006-retraining-two-levers.md))
 - [ ] **M8** full Azure demo, recordings, cost report *(Azure window 2)*
 
 ## Honest limitations
@@ -217,4 +222,7 @@ infra/                emulator config; terraform (M4)
   simulator; the README states effect sizes from that simulator, not from production.
 - The SLM is trained on Colab, not in CI (no GPU); CI tests the LLM client against a mocked
   OpenAI-compatible endpoint. Coordinator review is simulated with simulator ground truth.
+- The fresh baseline suite and the v3 long-tail examples come from the same simulator templates,
+  so 99.8% means "every known phrasing, any values" - real notices would bring phrasings no
+  template has. One training run per model: run-to-run variance is not measured.
 - Carriers, contracts and the customs bulletin are fictional.

@@ -76,9 +76,26 @@ v2 without, so v1 → v2 changes the training recipe as well as the data.
 4. no class loses more than 5 pp recall on that suite
 5. parse failures ≤ 1% on every suite
 
-v2 fails 3-4 on the diagnostic sample and stays a challenger. v3 = v2's data + 30 fresh examples
-per class spread over *every* long-tail template (`make sft-v3`), trained with v2's recipe so the
-only v2 → v3 difference is the data. The fix is generic, not tuned to the errors seen.
+v3 = v2's data + 30 fresh examples per class spread over *every* long-tail template
+(`make sft-v3`), trained with v2's recipe so the only v2 → v3 difference is the data. The fix is
+generic, not tuned to the errors seen.
+
+**Gate result** (fresh baseline = 640 notices, 80/class, seed 23; thresholds fixed before v3 was
+trained):
+
+| | v1 (champion) | v2 | v3 |
+|---|---|---|---|
+| held-out drift accuracy (n=75) | 77.3% | 93.3% ✓ | **94.7%** ✓ |
+| `UNKNOWN` on held-out unreadable (n=50) | 0% | 100% | 100% |
+| `UNKNOWN` on 20 hand-written junk | 5% | 85% ✓ | **95%** ✓ |
+| fresh baseline accuracy | 99.8% | 98.1% ✗ | **99.8%** ✓ |
+| worst class recall (ROLLOVER) | 100% | 88.8% ✗ | **98.8%** ✓ |
+| parse failures | 0% | 0% | 0% ✓ |
+| **decision** | - | **reject** | **promote** |
+
+v1 → v3 is the promotion; v2 stays in MLflow (`extractor-gate` experiment) as the rejected run.
+The v2 → v3 drift difference (one notice in 75) is noise; the class-balanced data is what fixed
+ROLLOVER while keeping the drift and abstention gains.
 
 ## Consequences
 + No model is promoted on noise, and every hold or promotion is explained in its report.

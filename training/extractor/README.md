@@ -26,7 +26,8 @@ retraining on human-corrected drift notices.
 `make sft-v2` writes `data/sft/v2/` = v1 + 225 reviewed suspect notices (incl. 49 strike, 53
 terse-code, 11 CH7 in the 300-notice review) + 150 `UNKNOWN` abstention examples (coordinator
 review simulated with simulator ground truth). Held-out results: drift 77% → 93%, abstention
-0% → 100% - but ROLLOVER recall regressed on baseline traffic, so v2 is not promoted
+0% → 100% - but ROLLOVER recall fell to 89% on baseline traffic, so the gate rejected v2.
+v3 (below) passed: drift 95%, junk abstention 95%, baseline 99.8%, ROLLOVER 99%
 (ADR-006 addendum).
 
 ## v3 and the extractor gate
