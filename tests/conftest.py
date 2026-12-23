@@ -10,6 +10,12 @@ warnings.filterwarnings("ignore")
 
 DRIFT = "port_strike:NLRTM,new_customs_code,carrier_format_change"
 
+# Tests must not depend on the developer's shell: `export RESOLVER_GATEWAY_SECRET=...` for the
+# compose demo made every API test answer 401. Drop all RESOLVER_* settings before anything
+# reads them (get_settings is cached for the process).
+for _k in [k for k in os.environ if k.startswith("RESOLVER_")]:
+    del os.environ[_k]
+
 
 @pytest.fixture(scope="session")
 def baseline_tables():
