@@ -91,7 +91,7 @@ services:
     profiles: [slm]
     image: ghcr.io/ggml-org/llama.cpp:server
     command: ["-m", "/models/extractor.gguf", "--host", "0.0.0.0", "--port", "8080",
-              "-c", "2048", "--alias", "extractor", "-t", "4"]
+              "-c", "2048", "--alias", "extractor", "-t", "${LLAMA_THREADS:-4}"]
     volumes: ["./models:/models:ro"]
     ports: ["8081:8080"]
 
@@ -122,6 +122,8 @@ services:
       RESOLVER_LLM_BASE_URL: http://llama-shadow:8080/v1
       RESOLVER_LLM_MODEL: extractor-shadow
       RESOLVER_INFERENCE_LOG_PREFIX: shadow   # never pollutes the production inference log
+      # nobody waits on the shadow, so give its SLM call time instead of falling back to rules
+      RESOLVER_LLM_TIMEOUT_S: "120"
     volumes: ["./artifacts:/app/artifacts:ro"]
     depends_on: [azurite, llama-shadow]
 
@@ -129,7 +131,7 @@ services:
     profiles: [gateway]
     image: ghcr.io/ggml-org/llama.cpp:server
     command: ["-m", "/models/extractor-shadow.gguf", "--host", "0.0.0.0", "--port", "8080",
-              "-c", "2048", "--alias", "extractor-shadow", "-t", "4"]
+              "-c", "2048", "--alias", "extractor-shadow", "-t", "${SHADOW_THREADS:-2}"]
     volumes: ["./models:/models:ro"]
     ports: ["8082:8080"]
 

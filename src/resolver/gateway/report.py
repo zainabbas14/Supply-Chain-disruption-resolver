@@ -60,31 +60,51 @@ def showback(usage: pd.DataFrame, cost_per_1k_tokens: float = 0.0,
 def _decisions(store: BlobStore, prefix: str) -> pd.DataFrame:
     rows = [{"notice_id": r["notice_id"], "ts": r["ts"],
              "reason": r["extraction"]["extraction"]["reason_code"],
-             "model": r["extraction"].get("model_version"), "tier": r["risk_tier"],
+             "model": r["extraction"].get("model_version"),
+             "backend": r["extraction"].get("backend"), "tier": r["risk_tier"],
              "route": r["route"], "latency_ms": r["latency_ms"]}
             for r in _lines(store, prefix + "/")]
-    df = pd.DataFrame(rows, columns=["notice_id", "ts", "reason", "model", "tier", "route",
-                                     "latency_ms"])
+    df = pd.DataFrame(rows, columns=["notice_id", "ts", "reason", "model", "backend", "tier",
+                                     "route", "latency_ms"])
     return df.sort_values("ts").drop_duplicates("notice_id", keep="last")
 
 
 def shadow_comparison(store: BlobStore, primary_prefix: str = "inference",
-                      shadow_prefix: str = "shadow") -> dict:
-    """Pair every mirrored notice with the production decision for the same notice."""
+                      shadow_prefix: str = "shadow", max_fallback: float = 0.05) -> dict:
+    """Pair every mirrored notice with the production decision for the same notice.
+
+    A side that is meant to run the SLM but fell back to the rule extractor (llama timed out or
+    was down) is not the model under test. Those rows are counted, excluded from agreement, and a
+    fallback rate above `max_fallback` marks the comparison invalid - otherwise a broken shadow
+    looks like a model that "disagrees 15% of the time"."""
     p, s = _decisions(store, primary_prefix), _decisions(store, shadow_prefix)
     m = p.merge(s, on="notice_id", suffixes=("_primary", "_shadow"))
     if m.empty:
         return {"paired": 0}
-    diff = m[m.reason_primary != m.reason_shadow]
+    llm_sides = [side for side in ("primary", "shadow") if (m[f"backend_{side}"] == "llm").any()]
+    fallback = {side: round(float((m[f"backend_{side}"] != "llm").mean()), 3)
+                for side in llm_sides}
+    clean = m
+    for side in llm_sides:
+        clean = clean[clean[f"backend_{side}"] == "llm"]
+    out = {
+        "paired": int(len(m)),
+        "llm_fallback_rate": fallback,
+        "valid": all(v <= max_fallback for v in fallback.values()),
+        "compared": int(len(clean)),
+    }
+    if clean.empty:
+        return out
+    diff = clean[clean.reason_primary != clean.reason_shadow]
     pairs = (diff.groupby(["reason_primary", "reason_shadow"]).size()
              .sort_values(ascending=False).head(5))
     return {
-        "paired": int(len(m)),
-        "primary_model": m.model_primary.mode().iat[0],
-        "shadow_model": m.model_shadow.mode().iat[0],
-        "reason_agreement": round(float((m.reason_primary == m.reason_shadow).mean()), 3),
-        "tier_agreement": round(float((m.tier_primary == m.tier_shadow).mean()), 3),
-        "route_agreement": round(float((m.route_primary == m.route_shadow).mean()), 3),
+        **out,
+        "primary_model": clean.model_primary.mode().iat[0],
+        "shadow_model": clean.model_shadow.mode().iat[0],
+        "reason_agreement": round(float((clean.reason_primary == clean.reason_shadow).mean()), 3),
+        "tier_agreement": round(float((clean.tier_primary == clean.tier_shadow).mean()), 3),
+        "route_agreement": round(float((clean.route_primary == clean.route_shadow).mean()), 3),
         "top_disagreements": [f"{a} -> {b}: {n}" for (a, b), n in pairs.items()],
         "p50_latency_ms": {"primary": float(np.median(m.latency_ms_primary)),
                            "shadow": float(np.median(m.latency_ms_shadow))},

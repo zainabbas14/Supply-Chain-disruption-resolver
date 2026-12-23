@@ -172,6 +172,15 @@ mirrored to the shadow; shadow decisions go to `shadow/`, never to the dataset M
 extractor, so token counts are estimated (~4 chars/token) and agreement is trivially 100%. With
 `make up-gateway`, SLM v3 serves and v2 shadows, using real tokens.
 
+**Live (compose, SLM v3 on CPU, real tokens):** ops-emea 150/150 served; analytics was cut off
+after 120 calls at 30,063 tokens (30 × 403, budget 30,000). **The first live shadow report was
+wrong, and the report now catches it:** both llama servers competed for the same CPU, the
+shadow's SLM calls hit the 20 s timeout, and the shadow silently fell back to the rule
+extractor. The comparison said "v3 vs `rules-1.0`, 85% agreement" when it had measured a broken
+shadow, not v2. Fix: the report counts SLM fallbacks per side, excludes them, and marks the
+comparison **invalid** above 5%. The shadow gets a 120 s timeout (nobody waits on it), and the
+CPU is split between the two servers.
+
 ### Azure window 1 (2026-12-17): deployed, verified, destroyed
 40 resources applied from Terraform in Central India on a free-trial subscription, verified, and
 torn down the same day (`Destroy complete! Resources: 40 destroyed`). Evidence:

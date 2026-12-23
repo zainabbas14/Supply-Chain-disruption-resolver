@@ -239,3 +239,35 @@ def test_apim_terraform_matches_local_gateway_policy():
                            (Path(DEMO_POLICY).parents[1] / "terraform" / "variables.tf")
                            .read_text(), re.S)
     assert int(shadow_pct.group(1)) == round(local.shadow.sample * 100)
+
+
+def test_shadow_comparison_excludes_and_flags_slm_fallbacks(tmp_path):
+    """Live demo bug: the shadow's SLM timed out and it fell back to rules, so the report compared
+    v3 with the rule extractor and called it 85% agreement. Fallback rows are now excluded and a
+    fallback rate above 5% marks the comparison invalid."""
+    import json
+
+    from resolver.adapters.blob import LocalBlobStore
+    from resolver.gateway.report import shadow_comparison
+
+    store = LocalBlobStore(tmp_path)
+
+    def rec(nid, reason, backend, model):
+        return json.dumps({"notice_id": nid, "ts": "2026-12-23T00:00:00", "risk_tier": "low",
+                           "route": "auto", "latency_ms": 10.0,
+                           "extraction": {"backend": backend, "model_version": model,
+                                          "extraction": {"reason_code": reason}}})
+
+    for i in range(20):
+        store.append_line("inference/dt=2026-12-23/a.jsonl", rec(f"n{i}", "ROLLOVER", "llm", "v3"))
+        if i < 4:  # shadow fell back to rules and could not read the notice
+            store.append_line("shadow/dt=2026-12-23/a.jsonl", rec(f"n{i}", "UNKNOWN", "rules",
+                                                                  "rules-1.0"))
+        else:
+            reason = "PORT_CONGESTION" if i < 6 else "ROLLOVER"
+            store.append_line("shadow/dt=2026-12-23/a.jsonl", rec(f"n{i}", reason, "llm", "v2"))
+    r = shadow_comparison(store)
+    assert r["paired"] == 20 and r["compared"] == 16
+    assert r["llm_fallback_rate"] == {"primary": 0.0, "shadow": 0.2} and r["valid"] is False
+    assert r["reason_agreement"] == 0.875 and r["shadow_model"] == "v2"
+    assert r["top_disagreements"] == ["ROLLOVER -> PORT_CONGESTION: 2"]

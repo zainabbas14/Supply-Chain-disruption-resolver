@@ -66,6 +66,8 @@ up-slm:  ## compose: + llama.cpp serving models/extractor.gguf
 	docker compose --profile slm up -d
 
 up-gateway:  ## compose: + gateway :8088 + shadow revision (needs models/extractor{,-shadow}.gguf)
+	# two llama servers share the CPU: primary 2 threads, shadow 2 (override LLAMA_/SHADOW_THREADS)
+	LLAMA_THREADS=$${LLAMA_THREADS:-2} SHADOW_THREADS=$${SHADOW_THREADS:-2} \
 	RESOLVER_EXTRACTOR_BACKEND=llm docker compose --profile slm --profile gateway up -d --build
 
 gateway-sim:  ## M5 offline demo: 3 teams through the gateway, rate limit / quota / budget / shadow
