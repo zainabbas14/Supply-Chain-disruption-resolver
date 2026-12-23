@@ -172,14 +172,20 @@ mirrored to the shadow; shadow decisions go to `shadow/`, never to the dataset M
 extractor, so token counts are estimated (~4 chars/token) and agreement is trivially 100%. With
 `make up-gateway`, SLM v3 serves and v2 shadows, using real tokens.
 
-**Live (compose, SLM v3 on CPU, real tokens):** ops-emea 150/150 served; analytics was cut off
-after 120 calls at 30,063 tokens (30 × 403, budget 30,000). **The first live shadow report was
-wrong, and the report now catches it:** both llama servers competed for the same CPU, the
-shadow's SLM calls hit the 20 s timeout, and the shadow silently fell back to the rule
-extractor. The comparison said "v3 vs `rules-1.0`, 85% agreement" when it had measured a broken
-shadow, not v2. Fix: the report counts SLM fallbacks per side, excludes them, and marks the
-comparison **invalid** above 5%. The shadow gets a 120 s timeout (nobody waits on it), and the
-CPU is split between the two servers.
+**Live (compose, real tokens, SLM v3 serving, rejected v2 as the shadow):** ops-emea 150/150
+served (46,544 tokens); analytics was cut off after 97 calls at 30,147 tokens (53 × 403,
+budget 30,000). The shadow comparison covered 56 distinct notices with no SLM fallbacks:
+reason agreement 98.2%, risk tier and route 100%. The single disagreement is v2 reading a
+PORT_CONGESTION notice as ROLLOVER, the same class pair the extractor gate rejected v2 for.
+p50 latency was 3.3 s for the primary and 4.1 s for the shadow, which nobody waits on.
+
+**The first live shadow report was wrong, and the report now catches it:** two llama servers
+competed for the same CPU, the shadow's SLM calls hit the 20 s timeout, and it silently fell back
+to the rule extractor. The report said "v3 vs `rules-1.0`, 85% agreement": it had measured a
+broken shadow, not v2. The primary was hit too, and its timed-out calls charged 0 tokens. Fix:
+the report counts SLM fallbacks per side, excludes them, and marks the comparison **invalid**
+above 5%. The shadow gets a 120 s timeout and the CPU is split between the servers. The rerun
+above was on a clean store; the report had also refused a run mixed with the first run's logs.
 
 ### Azure window 1 (2026-12-17): deployed, verified, destroyed
 40 resources applied from Terraform in Central India on a free-trial subscription, verified, and
