@@ -7,3 +7,4 @@ alert_email     = ""              # optional: budget alerts
 # enable_aml_compute = true       # only when you are about to run an AML job
 # enable_apim   = true            # M5/Window 2: APIM Consumption (first 1M calls/month free)
 # enable_shadow = true            # + shadow app receiving a sample of served traffic
+# enable_slm    = true            # M8/Window 2: SLM v3 on Container Apps (+ v2 in the shadow)

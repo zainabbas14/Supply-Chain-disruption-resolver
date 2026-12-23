@@ -41,3 +41,8 @@ output "apim_subscription_keys" {
   value     = var.enable_apim ? { for k, s in azurerm_api_management_subscription.team : k => s.primary_key } : null
   sensitive = true
 }
+
+# --- M8 -------------------------------------------------------------------------------------------
+output "llama_apps" {
+  value = { for k, a in azurerm_container_app.llama : k => a.name }
+}

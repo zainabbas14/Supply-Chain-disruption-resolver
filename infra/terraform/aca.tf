@@ -85,7 +85,18 @@ resource "azurerm_container_app" "api" {
       }
       env {
         name  = "RESOLVER_EXTRACTOR_BACKEND"
-        value = "rules" # SLM container joins in Window 2 (async worker path, ADR-002)
+        value = var.enable_slm ? "llm" : "rules" # M8: llama.cpp app in the same environment
+      }
+      dynamic "env" {
+        for_each = { for k, v in {
+          RESOLVER_LLM_BASE_URL  = "http://ca-dr-llama-${var.env}/v1" # = llama.tf primary
+          RESOLVER_LLM_MODEL     = "extractor"
+          RESOLVER_LLM_TIMEOUT_S = "60"
+        } : k => v if var.enable_slm }
+        content {
+          name  = env.key
+          value = env.value
+        }
       }
       env {
         # DefaultAzureCredential picks the user-assigned identity with this client id.
@@ -124,5 +135,6 @@ resource "azurerm_container_app" "api" {
     azurerm_role_assignment.app_kv_secrets,
     azurerm_private_endpoint.vault,
     azurerm_private_endpoint.blob,
+    azurerm_container_app.llama, # M8: SLM up before the API switches to it (empty when off)
   ]
 }

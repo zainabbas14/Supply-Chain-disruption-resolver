@@ -36,6 +36,7 @@ training and Hugging Face hosting are free.
 | AI Search | Free (no private endpoint) or Basic | per hour | TBD | 2 |
 | APIM | Consumption | per call (first 1M/month free) | $0 | 2 |
 | Shadow Container App | Consumption, min 0 | vCPU-s / GiB-s (free grant 180k vCPU-s/month) | ~$0 | 2 |
+| llama Container Apps (v3 + shadow v2) | Consumption, min 1 during the sitting | 3 vCPU x ~3 h = ~32k vCPU-s, inside the free grant | ~$0 | 2 |
 
 ## Actual spend log
 | Date | Session | Resources | Duration | Cost (Cost Mgmt) | Credit left | Destroyed? |

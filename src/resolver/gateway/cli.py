@@ -49,11 +49,24 @@ def _print_report(store, policy, source: str = "gateway") -> dict:
 
 
 def cmd_report(args):
+    import dataclasses
+
     from resolver.adapters.blob import get_blob_store
     from resolver.gateway.policy import load_policy
+    from resolver.gateway.report import load_usage
 
-    _print_report(get_blob_store(), load_policy(args.policy, env={**DEMO_KEYS, **os.environ}),
-                  args.source)
+    store = get_blob_store()
+    policy = load_policy(args.policy, env={**DEMO_KEYS, **os.environ})
+    if args.measured_cost_usd is not None:
+        # M8: replace the placeholder rate with a measured one - what the session cost (Cost
+        # Management, ~24 h later) divided by the LLM tokens it served
+        usage = load_usage(store, args.source)
+        tokens = int(usage["llm_tokens"].fillna(0).sum()) if len(usage) else 0
+        rate = args.measured_cost_usd * 1000 / max(1, tokens)
+        print(f"measured: ${args.measured_cost_usd} / {tokens:,} tokens = "
+              f"${rate:.6f} per 1k tokens (placeholder was ${policy.cost_per_1k_tokens_usd})\n")
+        policy = dataclasses.replace(policy, cost_per_1k_tokens_usd=rate)
+    _print_report(store, policy, args.source)
 
 
 class _MeteredRules:
@@ -171,6 +184,8 @@ def main(argv=None):
     r.add_argument("--policy", default=str(DEMO_POLICY))
     r.add_argument("--source", choices=["gateway", "api"], default="gateway",
                    help="api = the API's own usage log (what exists behind APIM in Azure)")
+    r.add_argument("--measured-cost-usd", type=float, default=None,
+                   help="session cost from Cost Management -> measured $/1k-token showback rate")
     r.set_defaults(fn=cmd_report)
     m = sub.add_parser("simulate")
     m.add_argument("--policy", default=str(DEMO_POLICY))

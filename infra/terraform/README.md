@@ -64,19 +64,43 @@ az containerapp exec -g rg-dr-w1 -n ca-dr-api-w1 --command \
 az storage account show -n $SA --query "{keys:allowSharedKeyAccess, default:networkRuleSet.defaultAction}"
 ```
 
-### Window 2 additions (M5 gateway, ADR-007)
-In `terraform.tfvars`: `enable_apim = true` and `enable_shadow = true` (APIM Consumption in
-`apim_location`, South India by default; first 1M calls/month free). Then:
-```bash
-GW=$(terraform -chdir=infra/terraform output -raw apim_gateway_url)
-KEY=$(terraform -chdir=infra/terraform output -json apim_subscription_keys | jq -r '."ops-emea"')
-curl -s -o /dev/null -w "%{http_code}\n" -X POST $(terraform -chdir=infra/terraform output -raw api_url)/v1/triage  # 401: API refuses non-gateway calls
-curl -s -o /dev/null -w "%{http_code}\n" -X POST $GW/v1/triage   # 401: no subscription key
-resolver-sim replay --data data/raw/drift --api $GW --key $KEY --limit 100   # served via APIM
-# burst past ops-apac's 20/min -> 429s; analytics past 30k tokens/day -> 403s (with the SLM on)
-```
-APIM shows calls per product under Analytics. Token showback comes from the API's own log
-(`usage/` in the private storage account): `resolver-gateway report --source api`.
+### Window 2 (M8): APIM + shadow + SLM on Container Apps, one sitting of ~3 h
+See [ADR-007](../../docs/adr/0007-gateway-apim-consumption.md) and
+[ADR-008](../../docs/adr/0008-slm-on-container-apps.md). Planned cost: ~$0 (APIM Consumption's
+free 1M calls; Container Apps inside the monthly free vCPU-s grant; private endpoints and DNS a
+few cents, as in Window 1).
+
+**Before the sitting (free, local):** `git push` so CI publishes the current image to GHCR (the
+llama init container runs `resolver.serving.fetch_model` from it) · `make test tf-check` ·
+`models/extractor-v3.gguf` and `-v2.gguf` present · `data/raw/drift` present ·
+`terraform.tfvars`: `env = "w2"`, `enable_apim = true`, `enable_shadow = true`, `admin_ips` = today's IP
+(`curl -s https://api.ipify.org`) · `az login --tenant <tenant-id>` (browser flow) ·
+`az account show` says the free-trial subscription.
+
+| # | Step | Command | Time |
+|---|---|---|---|
+| 1 | Phase 1: everything but the SLM | `make tf-init tf-plan tf-apply` | ~20 min |
+| 2 | Models into private blob | `make upload-model upload-slm` | upload speed: ~2 GB |
+| 3 | Phase 2: SLM apps (+ API switches to `llm`) | `make tf-plan tf-apply VARS="-var enable_slm=true"` | ~5-10 min |
+| 4 | Verify the wiring | `make tf-verify` → direct 401, APIM without key 401, with key 200 | 2 min |
+| 5 | SLM fetched from private blob | `az containerapp logs show -g rg-dr-w2 -n ca-dr-llama-w2 --container fetch-model --type console` → md5 = `md5sum models/extractor-v3.gguf` | 2 min |
+| 6 | Demo traffic as two teams | `make azure-demo` (N=150 each) | ~15 min |
+| 7 | Showback + shadow verdict from Azure storage, then keep the logs | `make azure-report` → `"valid": true`; `make azure-save` | 3 min |
+| 8 | Evidence | screenshots: APIM Analytics by product, the 403/429 lines, `azure-report` output, Container Apps revisions | 10 min |
+| 9 | **Destroy** | `make tf-destroy VARS="-var enable_slm=true"` | ~25-30 min |
+
+Keep `VARS="-var enable_slm=true"` on every plan/apply/destroy after step 3, or Terraform will
+plan to remove the SLM apps. If the llama app sits in `Activating` with init-container restarts,
+the GGUF wasn't in blob yet: `az containerapp revision restart` (or `revision list` → restart the
+active one). If `azure-report` shows a fallback rate above 5%, the SLM timed out: the report
+marks itself invalid instead of comparing against the rule extractor. If phase 2 fails on a cores
+quota (the apps total ~4 vCPU: API 0.5, shadow API 0.5, llama 2, shadow llama 1), apply with
+`-var enable_shadow=false` and demo the shadow locally (M5).
+
+**Next day:** Cost Management → the session's total →
+`RESOLVER_BLOB_BACKEND=local RESOLVER_BLOB_LOCAL_ROOT=.local/w2 resolver-gateway report --source api --measured-cost-usd <total>`
+(the measured $/1k-token rate = cost ÷ tokens served, replacing the placeholder) → fill the
+COSTS.md row and the README.
 
 ### End of EVERY session
 ```bash

@@ -125,3 +125,28 @@ variable "shadow_sample_pct" {
     error_message = "shadow_sample_pct must be between 0 and 100."
   }
 }
+
+# --- M8: the fine-tuned SLM on Container Apps (Window 2) ------------------------------------------
+variable "enable_slm" {
+  description = "Run llama.cpp Container Apps serving the extractor GGUF from private blob storage, and switch the API (and shadow) to the SLM."
+  type        = bool
+  default     = false
+}
+
+variable "llama_image" {
+  description = "Public llama.cpp server image (same as compose)."
+  type        = string
+  default     = "ghcr.io/ggml-org/llama.cpp:server"
+}
+
+variable "slm_model_blob" {
+  description = "GGUF served in production, in the 'models' container (make upload-slm)."
+  type        = string
+  default     = "extractor/extractor-v3.gguf"
+}
+
+variable "shadow_slm_model_blob" {
+  description = "GGUF for the shadow (challenger) llama app."
+  type        = string
+  default     = "extractor/extractor-v2.gguf"
+}

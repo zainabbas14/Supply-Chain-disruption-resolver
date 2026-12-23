@@ -7,7 +7,8 @@ DRIFT := port_strike:NLRTM,new_customs_code,carrier_format_change
 
 .PHONY: help install lint test data sft train eval-extractor serve up up-bus up-slm down smoke clean monitor-sim retrain-sim sft-v2 sft-v3 baseline-fresh \
 	gateway-sim up-gateway gateway-demo gateway-report \
-	tf-init tf-check tf-plan tf-apply tf-destroy tf-verify upload-model
+	tf-init tf-check tf-plan tf-apply tf-destroy tf-verify upload-model upload-slm \
+	azure-demo azure-report azure-save
 
 help:  ## list targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -91,7 +92,7 @@ smoke:  ## end-to-end: data -> train -> replay 200 drift notices through the API
 clean:  ## remove generated data/artifacts/tracking
 	rm -rf data/raw data/sft artifacts/breach_model mlflow.db mlruns .local
 
-# ---- Azure (M4). Every session: tf-plan -> tf-apply -> upload-model -> tf-verify -> tf-destroy ----
+# ---- Azure. Every session: tf-plan -> tf-apply -> upload-model [-> upload-slm] -> tf-verify -> tf-destroy ----
 TF := terraform -chdir=infra/terraform
 
 tf-init:  ## terraform init (local state, gitignored)
@@ -103,8 +104,8 @@ tf-check:  ## fmt + validate + checkov, no Azure calls
 	$(TF) validate
 	checkov -d infra/terraform --framework terraform --quiet --compact --skip-download
 
-tf-plan:  ## plan against terraform.tfvars
-	$(TF) plan -var-file=terraform.tfvars -out=tfplan
+tf-plan:  ## plan against terraform.tfvars (M8 phase 2: make tf-plan VARS="-var enable_slm=true")
+	$(TF) plan -var-file=terraform.tfvars $(VARS) -out=tfplan
 
 tf-apply:  ## apply the saved plan
 	$(TF) apply tfplan
@@ -115,12 +116,42 @@ upload-model:  ## push the trained breach model bundle into private blob storage
 		--container-name models --name breach_model/bundle.joblib \
 		--file artifacts/breach_model/bundle.joblib
 
-tf-verify:  ## restart the API revision and check it serves from Azure
+upload-slm:  ## M8: push the served (v3) and shadow (v2) GGUFs into private blob storage (~1 GB each)
+	for v in v3 v2; do az storage blob upload --auth-mode login --overwrite --max-connections 8 \
+		--account-name $$($(TF) output -raw storage_account) --container-name models \
+		--name extractor/extractor-$$v.gguf --file models/extractor-$$v.gguf || exit 1; done
+
+tf-verify:  ## API health; with APIM: direct calls refused (401), calls via APIM served
 	@URL=$$($(TF) output -raw api_url); echo "API: $$URL"; \
 	for i in $$(seq 1 30); do curl -sf $$URL/health && break; sleep 5; done; echo; \
-	curl -sf $$URL/version; echo
+	GW=$$($(TF) output -raw apim_gateway_url 2>/dev/null || true); \
+	if [ -n "$$GW" ]; then \
+	  KEY=$$($(TF) output -json apim_subscription_keys | python -c "import json,sys; print(json.load(sys.stdin)['ops-emea'])"); \
+	  echo "direct, no gateway (expect 401): $$(curl -s -o /dev/null -w '%{http_code}' $$URL/version)"; \
+	  echo "APIM, no key      (expect 401): $$(curl -s -o /dev/null -w '%{http_code}' $$GW/version)"; \
+	  echo "APIM, ops-emea key:"; curl -sf -H "Ocp-Apim-Subscription-Key: $$KEY" $$GW/version; echo; \
+	else curl -sf $$URL/version; echo; fi
+
+azure-demo:  ## M8: drift traffic through APIM as two teams (ops-emea, analytics)
+	@GW=$$($(TF) output -raw apim_gateway_url); KEYS=$$($(TF) output -json apim_subscription_keys); \
+	for t in ops-emea analytics; do \
+	  KEY=$$(echo $$KEYS | python -c "import json,sys; print(json.load(sys.stdin)['$$t'])"); \
+	  echo "== $$t"; resolver-sim replay --data data/raw/drift --limit $${N:-150} --api $$GW --key $$KEY; \
+	done
+
+azure-report:  ## M8: showback (API usage log) + shadow verdict, read from the private storage account
+	RESOLVER_BLOB_BACKEND=azure RESOLVER_BLOB_CONTAINER=resolver \
+	RESOLVER_BLOB_ACCOUNT_URL=https://$$($(TF) output -raw storage_account).blob.core.windows.net/ \
+	resolver-gateway report --source api $${COST:+--measured-cost-usd $$COST}
+
+azure-save:  ## M8: copy the session's usage/inference/shadow logs to .local/w2 before destroy
+	for p in usage inference shadow; do az storage blob download-batch --auth-mode login -o none \
+		--account-name $$($(TF) output -raw storage_account) -s resolver -d .local/w2 \
+		--pattern "$$p/*"; done; find .local/w2 -name "*.jsonl" | wc -l
+	# next day: RESOLVER_BLOB_BACKEND=local RESOLVER_BLOB_LOCAL_ROOT=.local/w2 \
+	#   resolver-gateway report --source api --measured-cost-usd <Cost Management total>
 
 tf-destroy:  ## tear everything down (run at the end of EVERY session)
-	$(TF) destroy -var-file=terraform.tfvars -auto-approve
+	$(TF) destroy -var-file=terraform.tfvars $(VARS) -auto-approve
 	az group list --query "[?starts_with(name,'rg-dr-')].name" -o tsv | grep . && \
 		echo "!! resource groups still exist - check the portal" || echo "all rg-dr-* resource groups gone"

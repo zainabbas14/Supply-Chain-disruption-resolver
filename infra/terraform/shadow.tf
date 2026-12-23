@@ -62,7 +62,18 @@ resource "azurerm_container_app" "shadow" {
       }
       env {
         name  = "RESOLVER_EXTRACTOR_BACKEND"
-        value = var.shadow_extractor_backend
+        value = var.enable_slm ? "llm" : var.shadow_extractor_backend
+      }
+      dynamic "env" {
+        for_each = { for k, v in {
+          RESOLVER_LLM_BASE_URL  = "http://ca-dr-llama-shadow-${var.env}/v1" # = llama.tf shadow
+          RESOLVER_LLM_MODEL     = "extractor-shadow"
+          RESOLVER_LLM_TIMEOUT_S = "120" # nobody waits on the shadow
+        } : k => v if var.enable_slm }
+        content {
+          name  = env.key
+          value = env.value
+        }
       }
       env {
         name  = "RESOLVER_INFERENCE_LOG_PREFIX"
@@ -97,5 +108,6 @@ resource "azurerm_container_app" "shadow" {
     azurerm_role_assignment.app_kv_secrets,
     azurerm_private_endpoint.vault,
     azurerm_private_endpoint.blob,
+    azurerm_container_app.llama,
   ]
 }

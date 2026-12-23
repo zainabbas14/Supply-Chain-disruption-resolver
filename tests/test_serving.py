@@ -106,3 +106,31 @@ def test_shadow_rules_disagreement_is_logged(bundle, tmp_path, drift_tables):
     svc.triage(make_request(drift_tables, lambda d: d.drift_tag == "port_strike"))
     rec = json.loads(svc.blob.get(svc.blob.list("inference/")[0]).decode().splitlines()[-1])
     assert rec["shadow_reason"] == "UNKNOWN" and rec["shadow_disagrees"] is True
+
+
+def test_fetch_model_from_local_blob_is_atomic(tmp_path, monkeypatch):
+    """M8 init container: blob://<container>/<path> -> file, md5 logged, no partial file left."""
+    import hashlib
+
+    from resolver.config import get_settings
+    from resolver.serving.fetch_model import fetch
+
+    root = tmp_path / "blob"
+    (root / "models" / "extractor").mkdir(parents=True)
+    payload = b"GGUF" + bytes(range(256)) * 50_000  # ~12.8 MB, several chunks
+    (root / "models" / "extractor" / "v3.gguf").write_bytes(payload)
+    monkeypatch.setenv("RESOLVER_BLOB_BACKEND", "local")
+    monkeypatch.setenv("RESOLVER_BLOB_LOCAL_ROOT", str(root))
+    get_settings.cache_clear()
+    try:
+        out = fetch("blob://models/extractor/v3.gguf", tmp_path / "srv" / "extractor.gguf")
+    finally:
+        get_settings.cache_clear()
+    dst = tmp_path / "srv" / "extractor.gguf"
+    assert dst.read_bytes() == payload and out["bytes"] == len(payload)
+    assert out["md5"] == hashlib.md5(payload).hexdigest()
+    assert not list((tmp_path / "srv").glob("*.part"))
+    import pytest
+
+    with pytest.raises(ValueError):
+        fetch("s3://x/y", tmp_path / "z")

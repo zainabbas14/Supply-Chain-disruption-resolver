@@ -260,7 +260,7 @@ infra/                emulator config; gateway policy (M5); terraform (M4, APIM 
 - [x] **M2.1** SLM fine-tuned + evaluated through the serving path; shadow-rules disagreement signal
 - [x] **M6** drift monitoring: label-free signals + sliced calibration on matured labels → `ok / investigate / collect_labels / retrain` ([ADR-005](docs/adr/0005-drift-monitoring-and-retrain-trigger.md))
 - [x] **M7** retraining: label-time split, bootstrap-significant gate, shadow guard, MLflow promote/rollback; extractor SFT v2 → v3 with abstention, behind a per-class extractor gate ([ADR-006](docs/adr/0006-retraining-two-levers.md))
-- [ ] **M8** full Azure demo (APIM + shadow + SLM), recordings, cost report *(Azure window 2)*
+- [ ] **M8** full Azure demo: APIM + shadow + SLM v3/v2 on Container Apps, measured showback, cost report *(Azure window 2 - infra + [runbook](infra/terraform/README.md) ready, [ADR-008](docs/adr/0008-slm-on-container-apps.md); session pending)*
 
 ## Honest limitations
 - Data is **simulated** (no public carrier-notice stream exists). Drift is injected by the
