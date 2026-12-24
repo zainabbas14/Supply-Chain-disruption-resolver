@@ -201,6 +201,15 @@ above was on a clean store; the report had also refused a run mixed with the fir
 | APIM metrics by gateway response code | 200: 252 · 403: 43 · 429: 13 · 401: 4 - matching the API's own usage log |
 | Shadow v3 vs v2 via `<send-one-way-request>` | **`valid: true`**, 47 pairs, 0 fallbacks, 100% agreement (p50 3.0 s vs 4.7 s) |
 
+![APIM requests by gateway response code: 200 / 403 / 429 / 401](docs/img/w2/apim-response-codes.jpeg)
+
+<details><summary>More Window 2 evidence</summary>
+
+![llama.cpp Container App serving SLM v3](docs/img/w2/llama-revision.png)
+![Resource group during the demo](docs/img/w2/rg-overview.png)
+
+</details>
+
 Shadow agreement was 100% here and 98.2% locally (1 disagreement in 56). v2's known weakness,
 ROLLOVER, is rare in drift traffic, so a few dozen mirrored notices may not see it: the offline
 gate on 80 notices per class is what caught it, and that's why both exist.
