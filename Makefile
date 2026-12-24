@@ -145,6 +145,7 @@ azure-report:  ## M8: showback (API usage log) + shadow verdict, read from the p
 	resolver-gateway report --source api $${COST:+--measured-cost-usd $$COST}
 
 azure-save:  ## M8: copy the session's usage/inference/shadow logs to .local/w2 before destroy
+	mkdir -p .local/w2
 	for p in usage inference shadow; do az storage blob download-batch --auth-mode login -o none \
 		--account-name $$($(TF) output -raw storage_account) -s resolver -d .local/w2 \
 		--pattern "$$p/*"; done; find .local/w2 -name "*.jsonl" | wc -l

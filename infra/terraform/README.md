@@ -89,6 +89,12 @@ llama init container runs `resolver.serving.fetch_model` from it) · `make test 
 | 8 | Evidence | screenshots: APIM Analytics by product, the 403/429 lines, `azure-report` output, Container Apps revisions | 10 min |
 | 9 | **Destroy** | `make tf-destroy VARS="-var enable_slm=true"` | ~25-30 min |
 
+**Learned in the Window 2 run:** if `fetch-model` exits with 137 in the system log, the init
+container's ephemeral storage is too small (it follows its CPU) - it needs >= 0.5 vCPU, as in
+`llama.tf`. The init container's console log is gone once it exits; its md5 line is in Log
+Analytics: `ContainerAppConsoleLogs_CL | where ContainerName_s == 'fetch-model'`. If destroy stops
+with `412 Precondition Failed` on an APIM product, run the same destroy again.
+
 Keep `VARS="-var enable_slm=true"` on every plan/apply/destroy after step 3, or Terraform will
 plan to remove the SLM apps. If the llama app sits in `Activating` with init-container restarts,
 the GGUF wasn't in blob yet: `az containerapp revision restart` (or `revision list` → restart the

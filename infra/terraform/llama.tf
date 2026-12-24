@@ -4,10 +4,11 @@
 # The GGUF never leaves private storage: an init container (the API image, same managed identity)
 # streams it from the `models` container over the private endpoint into an EmptyDir volume, and
 # logs its md5; llama.cpp then serves it. Ingress is internal: only apps in the environment (the
-# API and its shadow) can call http://<app-name>/v1. Sizing: 1.75 vCPU + 0.25 for the init
-# container = 2 vCPU / 4 GiB (EmptyDir lives in the replica's ephemeral storage, which grows with
-# the CPU allocation; the GGUF is ~1 GB); the shadow gets half. min_replicas = 1 while the demo runs - a cold start would re-fetch
-# 1 GB. Consumption billing; a 3-hour session stays inside the monthly free grant (ADR-007).
+# API and its shadow) can call http://<app-name>/v1. Sizing as run in Window 2: primary llama
+# 1.75 vCPU / 3.5 GiB + init 0.5 / 1 GiB = 2.25 / 4.5 GiB; shadow 1.0 / 2 GiB + init = 1.5 / 3 GiB.
+# The init container needs >= 0.5 vCPU: a container's ephemeral storage is set by its CPU (1 GiB at
+# 0.25), and the GGUF is ~1 GB. min_replicas = 1 while the demo runs - a cold start re-fetches
+# 1 GB (measured: ~9.5 s over the private endpoint). Consumption billing (ADR-008).
 
 locals {
   llama_all = {
@@ -17,7 +18,7 @@ locals {
     }
     shadow = {
       name  = "ca-dr-llama-shadow-${var.env}", blob = var.shadow_slm_model_blob,
-      alias = "extractor-shadow", cpu = 0.75, memory = "1.5Gi", threads = 1,
+      alias = "extractor-shadow", cpu = 1.0, memory = "2Gi", threads = 1,
       on    = var.enable_slm && var.enable_apim && var.enable_shadow
     }
   }
@@ -61,8 +62,8 @@ resource "azurerm_container_app" "llama" {
     init_container {
       name    = "fetch-model"
       image   = var.api_image
-      cpu     = 0.25
-      memory  = "0.5Gi"
+      cpu     = 0.5 # NOT 0.25: ephemeral storage follows CPU (0.25 -> 1 GiB) and a ~1 GB GGUF
+      memory  = "1Gi" # plus the image's own files does not fit: exit 137 in Window 2. 0.5 -> 2 GiB
       command = ["python", "-m", "resolver.serving.fetch_model"]
       args    = ["blob://${azurerm_storage_container.models.name}/${each.value.blob}", "/models/extractor.gguf"]
 

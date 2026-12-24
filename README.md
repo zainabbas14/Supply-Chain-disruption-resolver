@@ -187,6 +187,30 @@ the report counts SLM fallbacks per side, excludes them, and marks the compariso
 above 5%. The shadow gets a 120 s timeout and the CPU is split between the servers. The rerun
 above was on a clean store; the report had also refused a run mixed with the first run's logs.
 
+### Azure window 2 (2026-12-24): APIM + shadow + SLM v3/v2 on Container Apps, then destroyed
+68 resources in two phases (everything, then the SLM apps once their models were in private blob),
+~1 h 50 min from first apply to `Destroy complete`. Evidence:
+
+| Check | Result |
+|---|---|
+| Direct call to the API (no gateway) / APIM without key / APIM with a team key | **401 / 401 / 200**, `"extractor":"llm:extractor"` |
+| GGUF fetched by the init container from **private** blob via managed identity | md5 `ccd3e389…` = local v3, `a5c7aad2…` = local v2; ~9.5 s per GB |
+| ops-emea: 150 drift notices through APIM → API → SLM v3 (CPU, internal ingress) | **150/150 served**, p50 3.0 s |
+| analytics: 30k-token budget | **94 served, then 43 × 403** at 30,169 tokens |
+| APIM rate limit (60/min) when the instant 403s bunched up | **13 × 429**, never reached the API |
+| APIM metrics by gateway response code | 200: 252 · 403: 43 · 429: 13 · 401: 4 - matching the API's own usage log |
+| Shadow v3 vs v2 via `<send-one-way-request>` | **`valid: true`**, 47 pairs, 0 fallbacks, 100% agreement (p50 3.0 s vs 4.7 s) |
+
+Shadow agreement was 100% here and 98.2% locally (1 disagreement in 56). v2's known weakness,
+ROLLOVER, is rare in drift traffic, so a few dozen mirrored notices may not see it: the offline
+gate on 80 notices per class is what caught it, and that's why both exist.
+
+**What the cloud found that compose didn't:** the init container was killed (exit 137) four times
+in 3 seconds. A container's ephemeral storage is tied to its CPU: 0.25 vCPU gets 1 GiB, which a
+~1 GB GGUF plus the image's own files doesn't fit. Fix: 0.5 vCPU for the init container (2 GiB),
+diagnosed with `az containerapp show … initContainers[0].resources`. Teardown needed a second
+`destroy`: two APIM products returned 412 while their subscriptions were being deleted in parallel.
+
 ### Azure window 1 (2026-12-17): deployed, verified, destroyed
 40 resources applied from Terraform in Central India on a free-trial subscription, verified, and
 torn down the same day (`Destroy complete! Resources: 40 destroyed`). Evidence:
@@ -260,7 +284,7 @@ infra/                emulator config; gateway policy (M5); terraform (M4, APIM 
 - [x] **M2.1** SLM fine-tuned + evaluated through the serving path; shadow-rules disagreement signal
 - [x] **M6** drift monitoring: label-free signals + sliced calibration on matured labels → `ok / investigate / collect_labels / retrain` ([ADR-005](docs/adr/0005-drift-monitoring-and-retrain-trigger.md))
 - [x] **M7** retraining: label-time split, bootstrap-significant gate, shadow guard, MLflow promote/rollback; extractor SFT v2 → v3 with abstention, behind a per-class extractor gate ([ADR-006](docs/adr/0006-retraining-two-levers.md))
-- [ ] **M8** full Azure demo: APIM + shadow + SLM v3/v2 on Container Apps, measured showback, cost report *(Azure window 2 - infra + [runbook](infra/terraform/README.md) ready, [ADR-008](docs/adr/0008-slm-on-container-apps.md); session pending)*
+- [x] **M8** full Azure demo: APIM + shadow + SLM v3/v2 on Container Apps, destroyed same day ([results](#azure-window-2-2026-12-24-apim--shadow--slm-v3v2-on-container-apps-then-destroyed), [ADR-008](docs/adr/0008-slm-on-container-apps.md)) - measured cost and showback rate pending Cost Management
 
 ## Honest limitations
 - Data is **simulated** (no public carrier-notice stream exists). Drift is injected by the

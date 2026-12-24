@@ -42,3 +42,13 @@ on 2 threads each, and showed that a starved shadow silently falls back to rules
   and are destroyed with everything else.
 − Cold start = fetch 1 GB plus load. Scaling beyond one replica would want the GGUF cached
   (Azure Files with identity-based access, or baked into a private image), both out of scope.
+
+## Addendum (2026-12-24): measured in Window 2
+- Works as designed: md5 of the fetched GGUF matched the local file for both apps (~9.5 s/GB over
+  the private endpoint); the API answered through APIM with `llm:extractor`; p50 3.0 s per notice
+  (primary, 2 threads), 4.7 s (shadow, 1 thread); 0% SLM fallbacks on either side.
+- Sizing correction: the init container must have >= 0.5 vCPU. Container Apps ties a container's
+  ephemeral storage to its CPU (0.25 vCPU -> 1 GiB); at 0.25 the fetch was killed (exit 137).
+  As run: primary 1.75/3.5 GiB + init 0.5/1 GiB; shadow 1.0/2 GiB + init 0.5/1 GiB.
+- Teardown: APIM products can return 412 when deleted alongside their subscriptions; a second
+  `terraform destroy` finishes cleanly (runbook).

@@ -42,4 +42,5 @@ training and Hugging Face hosting are free.
 | Date | Session | Resources | Duration | Cost (Cost Mgmt) | Credit left | Destroyed? |
 |---|---|---|---|---|---|---|
 | 2026-12-16 | account created | – | – | $0 | $200 | n/a |
+| 2026-12-24 | Window 2 | 68 (+ APIM Consumption, shadow, 2 llama apps; two-phase apply) | ~110 min (14:23-16:15 PKT; 313 APIM calls, 77,653 LLM tokens) | _pending Cost Management (~24 h)_ | _pending_ | ✅ 68 destroyed (2nd run after APIM 412), no rg-dr-* left |
 | 2026-12-17 | Window 1, session 1 | 40 (M4 core, no AML compute, no APIM) | ~75 min up (apply 15 min + verify + destroy 26 min) | $0.02 (VNet/private endpoints $0.02, DNS + Key Vault <$0.01) | ~$199.98 | ✅ 40 destroyed, no rg-dr-* left |
