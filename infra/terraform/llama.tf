@@ -13,12 +13,12 @@ locals {
   llama_all = {
     primary = {
       name = "ca-dr-llama-${var.env}", blob = var.slm_model_blob, alias = "extractor",
-      cpu = 1.75, memory = "3.5Gi", threads = 2, on = var.enable_slm
+      cpu  = 1.75, memory = "3.5Gi", threads = 2, on = var.enable_slm
     }
     shadow = {
-      name = "ca-dr-llama-shadow-${var.env}", blob = var.shadow_slm_model_blob,
+      name  = "ca-dr-llama-shadow-${var.env}", blob = var.shadow_slm_model_blob,
       alias = "extractor-shadow", cpu = 0.75, memory = "1.5Gi", threads = 1,
-      on = var.enable_slm && var.enable_apim && var.enable_shadow
+      on    = var.enable_slm && var.enable_apim && var.enable_shadow
     }
   }
   llama_apps = { for k, v in local.llama_all : k => v if v.on }
