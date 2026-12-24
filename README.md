@@ -6,7 +6,6 @@ human to approve. When port strikes, new customs codes or carrier format changes
 catches the drift and retraining closes the loop.** Built local-first and Azure-ready
 (Container Apps, AML, Service Bus, APIM, private networking) on a $0 budget.
 
-> Status: **M0–M3 done** (simulator, models, serving, agent, CI). M4–M8 in progress — see roadmap.
 
 ```mermaid
 flowchart LR
